@@ -2,9 +2,18 @@
 set -euo pipefail
 cd "$0:A:h"
 mode=${1:-release}
-[[ "$mode" == release || "$mode" == debug ]] || { echo "Usage: ./build.sh [release|debug]" >&2; exit 2; }
+[[ "$mode" == release || "$mode" == debug ]] || { echo "Usage: ./build.sh [release|debug] [arm64|x86_64]" >&2; exit 2; }
 [[ ! -L dist ]] || { echo "dist must not be a symlink" >&2; exit 1; }
-./swift-local build -c "$mode"
+# CI may use an Intel host when Apple Silicon runners are unavailable.
+# Keep the release binary separate from the host's native test products.
+target=${2:-$(uname -m)}
+[[ "$target" == arm64 || "$target" == x86_64 ]] || { echo "Unsupported build architecture" >&2; exit 2; }
+build_args=(-c "$mode")
+if [[ "$target" != "$(uname -m)" ]]; then
+  build_args+=(--arch "$target" --scratch-path "$PWD/.build/cross-$target")
+fi
+./swift-local build "${build_args[@]}"
+bin=$(./swift-local build "${build_args[@]}" --show-bin-path)
 stage=$(mktemp -d "$PWD/.build/package.XXXXXXXX")
 # Only this temporary directory contains an unpacked app.
 trap 'rm -rf "$stage"' EXIT
@@ -13,12 +22,13 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 cp LICENSE "$app/Contents/Resources/Harbor-LICENSE.txt"
 cp Resources/Harbor.icns Resources/SwiftTerm-LICENSE.txt Resources/UpdatePublicKey.txt "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
-cp ".build/$mode/Harbor" "$app/Contents/MacOS/Harbor"
+cp "$bin/Harbor" "$app/Contents/MacOS/Harbor"
 if [[ "$mode" == "release" ]]; then
   # The linker can retain absolute local paths in the symbol table.
   # Strip only the staged binary, then sign the final bundle below.
   /usr/bin/strip -S -x "$app/Contents/MacOS/Harbor"
 fi
+[[ "$(lipo -archs "$app/Contents/MacOS/Harbor")" == "$target" ]] || { echo "Unexpected architecture" >&2; exit 1; }
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

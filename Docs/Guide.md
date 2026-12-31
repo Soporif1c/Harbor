@@ -109,3 +109,5 @@ Harbor checks after launch or unlock and once a day while open. Use **Harbor →
 Run `./build.sh` and then `./Packaging/dmg.sh` with Python 3.11+ and network access for the pinned packaging tools. Run `HARBOR_TEST_DIST="$PWD/dist" ./swift-local test -c release --filter testPackagedUpgrade` to test a swap on a disposable copy.
 
 For a new release, increment both version fields in Resources/Info.plist and update the documentation. As the repository owner, run the Harbor release workflow from main with Publish enabled, or push a matching vX.Y.Z tag. A manual run without Publish only tests and packages. Only trusted maintainers should have write access. Keep the signing key in the HARBOR_UPDATE_KEY repository secret. Loss of that key requires a manual installation to establish a new trust anchor. The update signature is independent of Apple notarization.
+
+If Apple Silicon runners are unavailable, dispatch the same workflow from main with `intel_builder` enabled. Tests run on Intel and Harbor is cross-compiled for Apple Silicon. The workflow verifies the binary architecture inside the ZIP before signing. Enable `publish` to release.
