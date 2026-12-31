@@ -1,9 +1,8 @@
 #!/bin/zsh
 set -euo pipefail
 cd "$0:A:h/.."
-app="$PWD/dist/Harbor.app"
-version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
-codesign --verify --strict "$app"
+[[ ! -L dist && -f dist/Harbor-macOS.zip ]] || { echo "Run ./build.sh first" >&2; exit 1; }
+mkdir -p .build
 work=$(mktemp -d "$PWD/.build/installer.XXXXXXXX")
 mount="$work/mount"
 mounted=0
@@ -12,6 +11,11 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+# Package the exact same bundle the updater will install.
+ditto -x -k dist/Harbor-macOS.zip "$work"
+app="$work/Harbor.app"
+version=$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")
+codesign --verify --deep --strict "$app"
 mkdir "$mount"
 if [[ ! -x .build/packenv/bin/python ]]; then
   python3 -m venv .build/packenv

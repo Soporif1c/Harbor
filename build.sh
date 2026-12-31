@@ -1,16 +1,13 @@
 #!/bin/zsh
-set -eu
+set -euo pipefail
 cd "$0:A:h"
 mode=${1:-release}
+[[ "$mode" == release || "$mode" == debug ]] || { echo "Usage: ./build.sh [release|debug]" >&2; exit 2; }
+[[ ! -L dist ]] || { echo "dist must not be a symlink" >&2; exit 1; }
 ./swift-local build -c "$mode"
 stage=$(mktemp -d "$PWD/.build/package.XXXXXXXX")
-cleanup() {
-  if [[ ! -e dist/Harbor.app && -e "$stage/previous.app" ]]; then
-    mv "$stage/previous.app" dist/Harbor.app
-  fi
-  rm -rf "$stage"
-}
-trap cleanup EXIT
+# Only this temporary directory contains an unpacked app.
+trap 'rm -rf "$stage"' EXIT
 app="$stage/Harbor.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 cp Resources/Harbor.icns Resources/SwiftTerm-LICENSE.txt Resources/UpdatePublicKey.txt "$app/Contents/Resources/"
@@ -50,11 +47,34 @@ if [[ "$mode" == "release" ]]; then
   fi
   /usr/bin/zip -Xq "$stage/Harbor-Source.zip" "${sources[@]}"
   for archive in "$stage"/*.zip; do /usr/bin/unzip -tq "$archive"; done
+else
+  ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/Harbor-Debug.zip"
+  /usr/bin/unzip -tq "$stage/Harbor-Debug.zip"
 fi
-# Keep the previous bundle intact in the build cache while replacing it.
-if [[ -e dist/Harbor.app ]]; then mv dist/Harbor.app "$stage/previous.app"; fi
-mv "$app" dist/Harbor.app
-if [[ "$mode" == "release" ]]; then
+
+# Migrate the single output path used by older builds. Never search the Mac
+# for other copies or touch an installed or running application.
+if [[ -e dist/Harbor.app || -L dist/Harbor.app ]]; then
+  [[ -d dist/Harbor.app && ! -L dist/Harbor.app ]] || { echo "Unexpected dist/Harbor.app" >&2; exit 1; }
+  codesign --verify --deep --strict dist/Harbor.app
+  swift -module-cache-path "$PWD/.build/modules" - <<'SWIFT'
+import AppKit
+let fm = FileManager.default
+let app = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("dist/Harbor.app")
+guard app.resolvingSymlinksInPath().path == app.path,
+      Bundle(url: app)?.bundleIdentifier == "local.harbor.ssh",
+      Bundle(url: app)?.executableURL?.lastPathComponent == "Harbor",
+      !NSWorkspace.shared.runningApplications.contains(where: { $0.bundleURL?.resolvingSymlinksInPath().path == app.path }) else {
+    fputs("Unexpected or running dist/Harbor.app. Leaving it in place.\n", stderr)
+    exit(1)
+}
+try fm.trashItem(at: app, resultingItemURL: nil)
+SWIFT
+fi
+
+if [[ "$mode" == debug ]]; then
+  mv "$stage/Harbor-Debug.zip" dist/
+else
   mv "$stage/Harbor-macOS.zip" "$stage/Harbor-Source.zip" dist/
   # Never pair an older installer or signature with new ZIPs.
   for asset in Harbor.dmg Harbor-macOS.zip.sig; do

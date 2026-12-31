@@ -48,7 +48,10 @@ With Xcode and Swift 5.10 or later installed, run the following in the project d
 
 ```sh
 ./build.sh
-open dist/Harbor.app
+./Packaging/dmg.sh
+open dist/Harbor.dmg
 ```
+
+The first command produces ZIP archives. Building the DMG also requires Python 3.11+ and network access. Drag Harbor from the disk image to Applications. Choose **Replace** if it is already installed. Eject the image and launch Harbor from Applications.
 
 The build uses the bundled [SwiftTerm](Resources/SwiftTerm-LICENSE.txt) sources and macOS OpenSSH. Run `./swift-local test` for local tests or follow the [SSH integration test instructions](Docs/Guide.md#development).

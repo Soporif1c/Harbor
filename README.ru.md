@@ -48,7 +48,10 @@
 
 ```sh
 ./build.sh
-open dist/Harbor.app
+./Packaging/dmg.sh
+open dist/Harbor.dmg
 ```
+
+Первая команда создаёт ZIP-архивы. Для DMG нужны Python 3.11+ и доступ к сети. Перетащите Harbor из образа в «Программы». Если Harbor уже установлен, выберите «Заменить». Извлеките образ и запускайте приложение из «Программ».
 
 Harbor использует системный OpenSSH и включённые в проект исходники [SwiftTerm](Resources/SwiftTerm-LICENSE.txt). Для локальных тестов запустите `./swift-local test`. Полная проверка SSH описана в [руководстве](Docs/Guide.ru.md#сборка-и-тесты).

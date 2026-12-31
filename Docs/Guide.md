@@ -6,7 +6,7 @@ Harbor combines a local zsh shell, OpenSSH, SFTP and a server library. The relea
 
 ## First connection
 
-1. Open Harbor from Applications. If you built it locally, open `dist/Harbor.app`.
+1. Open Harbor from Applications. For local builds, see [Development](#development).
 2. Press ⇧⌘N and enter `Atlas/Production`. Harbor creates both folders. Drag a server or a folder to change its parent. Drop it on **All Servers** to move it to the top level.
 3. Press ⌘N. Enter the hostname and user. New profiles and quick connections default to `root`. Choose an appropriate account for your server. To use the OpenSSH username, clear the user field in the profile.
 4. Choose a key or use automatic authentication. Set a jump host with ProxyJump if required. Local, remote and dynamic SOCKS5 forwarding are available. Forward your SSH agent only to hosts you fully trust.
@@ -70,7 +70,7 @@ If an established connection exits with SSH status 255, Harbor can retry after 3
 
 ## Development
 
-Run `./build.sh` with Xcode and Swift 5.10 or later installed. The app builds locally using bundled dependencies. The script creates the app and both ZIP archives in `dist`. Run `./swift-local test` for the offline suite.
+Run `./build.sh` with Xcode and Swift 5.10 or later installed. The app builds locally using bundled dependencies. The script writes `Harbor-macOS.zip` and `Harbor-Source.zip` to `dist`. Use `./build.sh debug` for `Harbor-Debug.zip`. Packaging uses temporary app bundles and leaves your installed copy in place. If an earlier build left a signed Harbor app in `dist/Harbor.app`, the script moves it to the Trash. Close that copy before building. For installation, [build the DMG](#packaging), drag Harbor to Applications, replace the previous copy and eject the disk image. Run `./swift-local test` for the offline suite.
 
 The full SSH suite additionally needs Node.js and the ssh2 test fixture. It uses disposable keys and a local process with no listening port.
 

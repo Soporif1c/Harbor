@@ -45,8 +45,10 @@ jobs:
       - name: Build and verify ZIPs and disk image
         run: |
           ./build.sh
+          test ! -e dist/Harbor.app
           ./Packaging/dmg.sh
           HARBOR_TEST_DIST="$PWD/dist" ./swift-local test -c release --filter testPackagedUpgrade
+          test -z "$(find dist -name '*.app' -print -quit)"
           git ls-files | LC_ALL=C sort > .build/expected.txt
           unzip -Z1 dist/Harbor-Source.zip | LC_ALL=C sort > .build/actual.txt
           diff -u .build/expected.txt .build/actual.txt

@@ -75,7 +75,11 @@ final class UpdateTests: XCTestCase {
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: dir) }
         let app = dir.appendingPathComponent("Harbor.app")
-        try fm.copyItem(at: dist.appendingPathComponent("Harbor.app"), to: app)
+        let zip = dist.appendingPathComponent("Harbor-macOS.zip")
+        let unpack = try Process.run(URL(fileURLWithPath: "/usr/bin/ditto"), arguments: ["-x", "-k", zip.path, dir.path])
+        unpack.waitUntilExit()
+        XCTAssertEqual(unpack.terminationStatus, 0)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path), ["Harbor.app"])
         let info = app.appendingPathComponent("Contents/Info.plist")
         var metadata = try XCTUnwrap(NSDictionary(contentsOf: info) as? [String: Any])
         let target = try XCTUnwrap(ReleaseVersion(try XCTUnwrap(metadata["CFBundleShortVersionString"] as? String)))
@@ -85,7 +89,7 @@ final class UpdateTests: XCTestCase {
             update = try XCTUnwrap(ReleaseClient.fetch(current: old, publicKey: publicKey))
             XCTAssertNil(try ReleaseClient.fetch(current: target, publicKey: publicKey))
         } else {
-            let archive = try Data(contentsOf: dist.appendingPathComponent("Harbor-macOS.zip"))
+            let archive = try Data(contentsOf: zip)
             let key = Curve25519.Signing.PrivateKey()
             let signature = try key.signature(for: Data("Harbor-update-v1\n\(target.value)\n".utf8) + archive)
             update = try VerifiedUpdate(version: target, archive: archive, signature: signature,
