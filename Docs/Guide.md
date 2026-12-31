@@ -40,7 +40,20 @@ Click a remote file once to select it. Double-click or choose **Download…** in
 
 For transfers, select **SFTP**. The dual-pane view shows your Mac on the left and the server on the right. **Show Terminal** keeps the remote browser next to the shell. Use the context menu to rename, edit text, change permissions or copy a path. You can also drag files from Finder.
 
-SFTP v3 requires a second channel over the existing SSH connection. Uploads require verified private file permissions. Overwriting relies on `posix-rename@openssh.com`. If unavailable, use a different name. Downloads require a reported file size. Transfers run one file at a time, with a 30-second idle timeout and no resume support. The text editor accepts UTF-8 files up to 1 MB.
+SFTP v3 requires a second channel over the existing SSH connection. Uploads require verified private file permissions. Overwriting relies on `posix-rename@openssh.com`. If unavailable, use a different name. Downloads require a reported file size. Transfers run one file at a time, with a 30-second idle timeout and no resume after disconnect. The text editor accepts UTF-8 files up to 1 MB.
+
+## Workspace features
+
+Open **Settings → Features** or use the tools menu in an SSH tab. Each of the ten switches works independently. **Disable All** keeps bookmarks and colors. Feature preferences, colors, favorites and the layout stay on this Mac and are excluded from profile exports.
+
+- Right-click a saved server to choose **Server Color**. Click the star next to the remote path to save or open a directory. Harbor remembers up to 64 per profile.
+- Use the checklist next to the filter to select files and folders. In the Mac pane, select a folder by name or open it with its icon. Folder transfers include hidden files, skip nested symbolic links and never merge existing directories. Each job is limited to 20,000 items and 48 levels. Click the count to see the queue. Pause takes effect between blocks in the current session. Canceling or losing the connection may leave completed files behind. Basic transfers remain available with the queue off.
+- Drop files from Finder into the remote list. Drag a remote file by the three lines to Finder, the Mac pane or another connected SSH tab. Check the destination before confirming. Server-to-server copies stream one file through your Mac without an intermediate file or overwriting an existing file.
+- Select a file and press **Space** to preview UTF-8 text up to 1 MiB or common images up to 8 MiB and 40 MP in memory.
+- Choose **Edit Text…** from the file menu for highlighting, line numbers and ⌘F. Harbor checks for changes before saving. By default the enhanced editor saves an unencrypted original in `~/Library/Application Support/Harbor Editor Backups`. Uncheck the backup option for secrets. Use **Backups** to manage these copies. Turning off the enhanced editor keeps basic text editing without local backups.
+- Open **Charts and processes** in the tools menu for CPU, RAM, network rates and the top 20 processes. The next request runs 10 seconds after the last response. Charts retain up to 60 samples in memory and temporarily pause the basic monitoring strip.
+- **Docker** and **System services** use your account permissions. They fetch lists on open or refresh and logs on demand (up to 150 lines and 128 KiB). Start, stop and restart require confirmation. Service changes use `sudo` for non-root accounts.
+- **Restore tabs and splits on launch** starts off. Normal quit saves local tabs, references to saved profiles and split panes. Visible tabs can reconnect after unlock. One-shot commands, input, scrollback and transfers are never restored. Disabling restoration deletes the saved layout.
 
 ## Monitoring and reconnection
 

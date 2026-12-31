@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct PanePair {
+struct PanePair: Codable {
     var first: UUID
     var second: UUID
     var sideBySide: Bool

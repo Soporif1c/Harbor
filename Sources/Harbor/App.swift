@@ -13,10 +13,10 @@ import SwiftUI
                 .preferredColorScheme(theme == "auto" ? nil : (theme == "light" ? .light : .dark))
                 .onAppear {
                     app.ws = ws
-                    if !ws.locked { Updates.shared.scheduledCheck() }
+                    if !ws.locked { ws.restoreLayout(); Updates.shared.scheduledCheck() }
                 }
                 .onChange(of: ws.locked) { _, locked in
-                    if !locked { Updates.shared.scheduledCheck() }
+                    if !locked { ws.restoreLayout(); Updates.shared.scheduledCheck() }
                 }
                 .onReceive(Timer.publish(every: 3600, on: .main, in: .common).autoconnect()) { _ in
                     if !ws.locked { Updates.shared.scheduledCheck() }
@@ -40,6 +40,8 @@ import SwiftUI
                 }
             }
             CommandGroup(after: .appInfo) {
+                Button(SupportPage.title + "…", systemImage: "heart") { ws.panel = .support }
+                    .disabled(ws.locked || ws.panel != nil)
                 Button(L("Check for Updates…", "Проверить обновления…")) {
                     ws.panel = .settings
                     Updates.shared.check()
@@ -80,7 +82,11 @@ import SwiftUI
     func applicationWillTerminate(_ notification: Notification) { Updates.shared.installOnQuit() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let ws, ws.tabs.contains(where: { $0.live || $0.retryDelay != nil }) else { return .terminateNow }
+        guard let ws else { return .terminateNow }
+        guard ws.tabs.contains(where: { $0.live || $0.retryDelay != nil }) else {
+            ws.rememberLayout()
+            return .terminateNow
+        }
         let alert = NSAlert()
         alert.messageText = L("Close all sessions?", "Закрыть все сеансы?")
         alert.informativeText = L("Active connections and file transfers will stop.", "Активные подключения и передача файлов будут прерваны.")
@@ -91,6 +97,7 @@ import SwiftUI
             Updates.shared.cancelQuit()
             return .terminateCancel
         }
+        ws.rememberLayout()
         ws.tabs.forEach { $0.stop() }
         return .terminateNow
     }
@@ -122,6 +129,7 @@ struct Root: View {
                 case .generate: KeyTool()
                 case .config: ConfigImport()
                 case .settings: Preferences()
+                case .support: SupportPage()
                 case .snippets: SnippetsSheet()
                 case .command(let action): ConfirmCommand(action: action)
                 }
@@ -179,7 +187,7 @@ struct TabLabel: View {
             Button { ws.select(tab) } label: {
                 HStack(spacing: 6) {
                     Image(systemName: tab.live ? (tab.destination == nil ? "terminal" : "server.rack") : "stop.circle")
-                        .foregroundStyle(tab.live ? Color.accent : .secondary)
+                        .foregroundStyle(tab.live ? (ws.features.color(tab.destination?.id) ?? Color.accent) : .secondary)
                     Text(tab.title).lineLimit(1).frame(maxWidth: 145)
                     if ws.broadcast && tab.live && tab.broadcastIncluded {
                         Circle().fill(Color.orange).frame(width: 6, height: 6)
@@ -189,6 +197,7 @@ struct TabLabel: View {
             }.buttonStyle(.plain)
             Button { ws.close(tab) } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary).frame(width: 17, height: 20) }.buttonStyle(.plain)
         }.padding(.horizontal, 10).frame(height: 32)
+            .modifier(HarborDrop(ws: ws, target: tab, local: nil))
             .background(.primary.opacity(ws.page == .tab(tab.id) ? 0.1 : 0.025), in: RoundedRectangle(cornerRadius: 9))
     }
 }

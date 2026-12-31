@@ -492,6 +492,8 @@ private enum BackupMode: String, Identifiable {
     var id: String { rawValue }
 }
 struct Preferences: View {
+    @State private var showFeatures = false
+    @State private var showSupport = false
     @State private var backup: BackupMode?
     @EnvironmentObject var ws: Workspace
     @Environment(\.dismiss) var dismiss
@@ -499,7 +501,11 @@ struct Preferences: View {
     @AppStorage("font") var font = 14.0
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("Settings", "Настройки")).font(.title2.bold())
+            HStack {
+                Text(L("Settings", "Настройки")).font(.title2.bold())
+                Spacer()
+                Button(L("Features…", "Возможности…"), systemImage: "switch.2") { showFeatures = true }
+            }
             Picker(L("Language", "Язык"), selection: Binding(
                 get: { LanguageSettings.shared.choice },
                 set: { LanguageSettings.shared.choice = $0 }
@@ -551,11 +557,50 @@ struct Preferences: View {
             Divider()
             UpdateControls()
             HStack {
-                Text("Harbor \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")   ·   SwiftTerm + OpenSSH").foregroundStyle(.secondary)
+                Text("Harbor \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")   ·   SwiftTerm + OpenSSH").font(.caption).foregroundStyle(.secondary)
+                Button { showSupport = true } label: {
+                    Label(L("Support", "Поддержать"), systemImage: "heart.fill")
+                        .foregroundStyle(Color(0xe95376))
+                }.buttonStyle(.plain).help(SupportPage.title)
                 Spacer()
                 Button(L("Done", "Готово")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 510)
+        .sheet(isPresented: $showSupport) { SupportPage() }
+        .sheet(isPresented: $showFeatures) { FeatureSettings() }
         .sheet(item: $backup) { mode in BackupSheet(restore: mode == .restore) }
+    }
+}
+
+struct SupportPage: View {
+    static let destination = URL(string: "https://www.donationalerts.com/r/taptishka")!
+    static var title: String { L("Support Harbor", "Поддержать Harbor") }
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        VStack(spacing: 18) {
+            ZStack(alignment: .leading) {
+                Color.base
+                HarborArt().accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 9) {
+                    Image(systemName: "heart.fill").font(.system(size: 24)).foregroundStyle(Color(0xff7c96))
+                    Text("Harbor").foregroundStyle(.white).font(.system(size: 30, weight: .bold, design: .rounded))
+                }.padding(.leading, 25)
+            }.frame(height: 164).clipShape(RoundedRectangle(cornerRadius: 16))
+            Text(Self.title).font(.title.bold())
+            Text(L("If Harbor makes your work easier, you can thank the developer with a voluntary donation. All features are available without donating.",
+                   "Если Harbor помогает вам в работе, можно поблагодарить разработчика любой суммой. Все функции доступны и без пожертвований."))
+                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).lineSpacing(3)
+            Link(destination: Self.destination) {
+                HStack(spacing: 9) {
+                    Image(systemName: "heart.fill")
+                    Text(L("Donate via DonationAlerts", "Поддержать через DonationAlerts"))
+                    Image(systemName: "arrow.up.right")
+                }.frame(maxWidth: .infinity)
+            }.buttonStyle(Primary()).help(Self.destination.absoluteString)
+            Text(L("DonationAlerts opens in your browser. Harbor does not collect payment details.",
+                   "DonationAlerts откроется в браузере. Harbor не собирает платёжные данные."))
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            Button(L("Done", "Готово")) { dismiss() }.keyboardShortcut(.cancelAction)
+        }.padding(24).frame(width: 424)
     }
 }

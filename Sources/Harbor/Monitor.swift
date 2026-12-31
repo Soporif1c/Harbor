@@ -24,7 +24,7 @@ struct ServerStats: Equatable {
         return Self(cpu: cpu, memory: ram, disk: disk, uptime: up)
     }
 
-    // Only this fixed, read-only script goes to a separate channel on an existing master.
+    // The monitor and server tools use read-only queries over the existing SSH master.
     static let script = #"""
     export LC_ALL=C
     PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -51,7 +51,11 @@ struct ServerStats: Equatable {
     """# + "\n"
 
     static func sample(host: String, socket: String) throws -> Self {
-        guard Host.validHost(host), FileManager.default.fileExists(atPath: socket) else { throw Problem(L("SSH session ended", "SSH завершён")) }
+        try parse(read(host: host, socket: socket, query: script))
+    }
+
+    static func read(host: String, socket: String, query: String) throws -> String {
+        guard query.utf8.count <= 8192, Host.validHost(host), FileManager.default.fileExists(atPath: socket) else { throw Problem(L("SSH session ended", "SSH завершён")) }
         let p = Process(), input = Pipe(), output = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
         p.arguments = ["-F","/dev/null","-S",socket,"-o","BatchMode=yes","-o","ProxyCommand=/usr/bin/false","-T","--",host,"sh -s"]
@@ -72,7 +76,7 @@ struct ServerStats: Equatable {
             if p.processIdentifier > 0 { p.waitUntilExit() }
         }
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-        try writer.write(contentsOf: Data(script.utf8))
+        try writer.write(contentsOf: Data(query.utf8))
         try writer.close()
         writerClosed = true
         var result = Data()
@@ -84,13 +88,13 @@ struct ServerStats: Equatable {
             if n == 0 || (n < 0 && errno == EINTR) { continue }
             guard n > 0 else { break }
             if fd.revents & Int16(POLLERR | POLLNVAL) != 0 {
-                return try parse(String(decoding: result, as: UTF8.self))
+                return String(decoding: result, as: UTF8.self)
             }
             guard let part = try reader.read(upToCount: 4096), !part.isEmpty else {
-                return try parse(String(decoding: result, as: UTF8.self))
+                return String(decoding: result, as: UTF8.self)
             }
             result.append(part)
-            if result.count > 16384 { throw Problem(L("Response too large", "Превышен размер ответа")) }
+            if result.count > 262144 { throw Problem(L("Response too large", "Превышен размер ответа")) }
         }
         throw Problem(L("Timed out waiting for data", "Истекло время ожидания данных"))
     }

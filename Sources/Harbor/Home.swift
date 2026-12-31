@@ -114,6 +114,16 @@ struct HostRow: View {
             Button(L("Add or Edit…", "Добавить или изменить…")) { ws.panel = .snippets }
         }
         Divider()
+        if ws.features.enabled(.tags) {
+            Menu(L("Server Color", "Цвет сервера")) {
+                ForEach(ServerColor.allCases, id: \.self) { tag in
+                    Button(tag.title, systemImage: ws.features.colors[h.id] == tag ? "checkmark" : "circle.fill") {
+                        ws.features.colors[h.id] = tag
+                    }.tint(tag.color)
+                }
+                Button(L("Clear Color", "Убрать цвет")) { ws.features.colors[h.id] = nil }
+            }
+        } else { EnableFeature(feature: .tags) }
         Menu(L("Move to", "Переместить в")) {
             ForEach([""] + ws.library.paths,id:\.self) { path in
                 Button(path.isEmpty ? L("No Folder", "Без папки") : path) { ws.moveHost(h.id,to:path) }.disabled(h.group == path)
@@ -127,6 +137,7 @@ struct HostRow: View {
     var body:some View {
         HStack(spacing:5) {
             HStack(spacing:10) {
+                if let color = ws.features.color(h.id) { Circle().fill(color).frame(width: 8, height: 8) }
                 if compact { Image(systemName:h.favorite ? "star.fill" : "server.rack").foregroundStyle(h.favorite ? Color.orange : .secondary) }
                 else { BadgeIcon(icon:"server.rack") }
                 VStack(alignment:.leading,spacing:3) {

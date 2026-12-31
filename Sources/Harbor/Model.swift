@@ -621,7 +621,7 @@ struct ExportBundle: Codable {
 }
 enum Page: Hashable { case home, keys, tab(UUID) }
 enum Panel: Identifiable {
-    case folder(String, String), host(Host), generate, config, settings, snippets, command(RemoteAction)
+    case folder(String, String), host(Host), generate, config, settings, support, snippets, command(RemoteAction)
     var id: String {
         switch self {
         case .folder(let old, let parent): return "folder:\(old):\(parent)"
@@ -629,6 +629,7 @@ enum Panel: Identifiable {
         case .generate: return "generate"
         case .config: return "config"
         case .settings: return "settings"
+        case .support: return "support"
         case .snippets: return "snippets"
         case .command(let action): return action.id.uuidString
         }
@@ -681,12 +682,21 @@ enum Panel: Identifiable {
     var current: Session? { tabs.first { page == .tab($0.id) } }
     var liveTabCount: Int { tabs.filter { $0.live && $0.action == nil }.count }
     var snippets: [Snippet] { library.snippets ?? [] }
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
+    var didRestore = false
+    @Published var features = Features() {
+        didSet {
+            defaults.set(try? JSONEncoder().encode(features), forKey: "features.v1")
+            if !features.enabled(.restore) { defaults.removeObject(forKey: "layout.v1") }
+        }
+    }
     let launchRetry: (Session) -> Void
     private(set) var readOnly = false
     init(defaults: UserDefaults = .standard, launchRetry: @escaping (Session) -> Void = { $0.start() }) {
         self.launchRetry = launchRetry
         self.defaults = defaults
+        if let data = defaults.data(forKey: "features.v1"),
+           let value = try? JSONDecoder().decode(Features.self, from: data) { features = value }
         showRemoteFiles = defaults.object(forKey: "showRemoteFiles") as? Bool ?? true
         followRemoteFolder = defaults.object(forKey: "followRemoteFolder") as? Bool ?? true
         lockEnabled = defaults.bool(forKey: "lockEnabled")
@@ -753,6 +763,8 @@ enum Panel: Identifiable {
         else { library.hosts.append(host) }
     }
     func remove(_ host: Host) {
+        features.colors[host.id] = nil
+        features.directories[host.id] = nil
         library.hosts.removeAll { $0.id == host.id }
         library.recent.removeAll { $0 == host.id }
     }

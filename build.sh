@@ -10,6 +10,7 @@ stage=$(mktemp -d "$PWD/.build/package.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Harbor.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
+cp LICENSE "$app/Contents/Resources/Harbor-LICENSE.txt"
 cp Resources/Harbor.icns Resources/SwiftTerm-LICENSE.txt Resources/UpdatePublicKey.txt "$app/Contents/Resources/"
 cp Resources/Info.plist "$app/Contents/"
 cp ".build/$mode/Harbor" "$app/Contents/MacOS/Harbor"
@@ -24,10 +25,10 @@ codesign --verify --strict "$app"
 if [[ "$mode" == "release" ]]; then
   ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/Harbor-macOS.zip"
   # Only ship project files. Never recursively zip user-created files or follow links.
-  sources=(Package.swift build.sh swift-local .gitignore README.md README.ru.md Docs/Guide.md Docs/Guide.ru.md
-    Docs/Media/{icon.png,overview.png,workspace.png,session.gif,overview-ru.png,workspace-ru.png,session-ru.gif}
+  sources=(LICENSE Package.swift build.sh swift-local .gitignore README.md README.ru.md Docs/Guide.md Docs/Guide.ru.md
+    Docs/Media/{support.svg,icon.png,overview.png,workspace.png,session.gif,overview-ru.png,workspace-ru.png,session-ru.gif}
     Sources/Harbor/*.swift Resources/{Info.plist,Harbor.icns,Icon.swift,SwiftTerm-LICENSE.txt,UpdatePublicKey.txt}
-    .github/workflows/release.yml Packaging/{Artwork.swift,dmg.py,dmg.sh,requirements.txt,Sign.swift,release.md}
+    .github/FUNDING.yml .github/workflows/release.yml Packaging/{Artwork.swift,dmg.py,dmg.sh,requirements.txt,Sign.swift,release.md}
     Tests/HarborTests/*.swift Tests/Integration/{local-ssh.sh,fixture.cjs}
     Vendor/SwiftTerm/**/*.(swift|md|metal))
   for src in "${sources[@]}"; do

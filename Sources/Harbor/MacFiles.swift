@@ -69,6 +69,7 @@ final class MacFolder: ObservableObject {
 }
 
 struct MacFilePane: View {
+    @EnvironmentObject var ws: Workspace
     @ObservedObject var local: MacFolder
     @ObservedObject var remote: FileStore
     @State private var filter = ""
@@ -106,7 +107,7 @@ struct MacFilePane: View {
             Divider()
             List(visible, selection: $local.selected) { item in
                 let name = RemoteItem.display(item.url.lastPathComponent)
-                if item.folder {
+                if item.folder && !ws.features.enabled(.transfers) {
                     Button { filter = ""; local.load(item.url) } label: {
                         HStack {
                             Image(systemName: "folder.fill").foregroundStyle(Color.accent)
@@ -117,23 +118,29 @@ struct MacFilePane: View {
                     }.buttonStyle(.plain).help(name)
                 } else {
                     HStack {
-                        Image(systemName: "doc").foregroundStyle(.secondary)
+                        if item.folder {
+                            Button { filter = ""; local.load(item.url) } label: {
+                                Image(systemName: "folder.fill").foregroundStyle(Color.accent)
+                            }.buttonStyle(.plain)
+                        } else { Image(systemName: "doc").foregroundStyle(.secondary) }
                         Text(name).lineLimit(1).truncationMode(.middle)
                         Spacer()
                         Text(ByteCountFormatter.string(fromByteCount: Int64(item.size), countStyle: .file)).font(.caption2).foregroundStyle(.secondary)
-                    }.contentShape(Rectangle()).help(name).draggable(item.url)
+                    }.contentShape(Rectangle()).help(name)
+                    .modifier(LocalDrag(enabled: ws.features.enabled(.drag), url: item.url))
                 }
             }.listStyle(.plain).scrollContentBackground(.hidden)
+                .modifier(HarborDrop(ws: ws, target: nil, local: local))
                 .overlay {
                     if local.loading { ProgressView() }
                     else if visible.isEmpty { Text(L("No files", "Нет файлов")).foregroundStyle(.secondary) }
                 }
             Divider()
-            let chosen = visible.filter { !$0.folder && local.selected.contains($0.url) }.map(\.url)
+            let chosen = visible.filter { (!$0.folder || ws.features.enabled(.transfers)) && local.selected.contains($0.url) }.map(\.url)
             HStack {
                 Text(L("Selected: \(chosen.count)", "Выбрано \(chosen.count)")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(L("Upload", "На сервер"), systemImage: "arrow.right") { remote.upload(urls: chosen) }
+                Button(L("Upload", "На сервер"), systemImage: "arrow.right") { remote.upload(urls: chosen, queued: ws.features.enabled(.transfers)) }
                     .disabled(chosen.isEmpty || remote.busy || !remote.loaded || local.loading)
             }
         }.padding(12)

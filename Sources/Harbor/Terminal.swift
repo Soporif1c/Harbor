@@ -162,6 +162,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
     var onExit: ((Int32?) -> Void)?
     var started = false
     var socket = ""
+    @Published var inspectingCharts = false
     var files: FileStore?
     let localFiles = MacFolder()
     private var timer: Timer?
@@ -184,6 +185,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
             guard mkdtemp(&template) != nil else { throw Problem(L("Could not create the SSH socket directory.", "Не удалось создать каталог для сокета SSH.")) }
             socket = String(cString: template) + "/ssh"
             files = FileStore(host: host.address, socket: socket)
+            files?.profileID = host.id
         }
         view.processDelegate = self
         view.nativeBackgroundColor = Self.ink
@@ -197,7 +199,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         stop()
     }
 
-    func start(sshOptions: [String] = [], defaults: UserDefaults = .standard) {
+    func start(sshOptions: [String] = [], master: String? = nil, defaults: UserDefaults = .standard) {
         guard !started, live else { return }
         started = true
         var exe: String, args: [String]
@@ -206,7 +208,12 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         case .ssh(let h): exe = "/usr/bin/ssh"; args = sshOptions + h.sshArgs(socket: socket, retry: attempts > 0, defaults: defaults)
         case .command(let action):
             exe = "/usr/bin/ssh"
-            args = sshOptions + action.host.sshArgs(socket: "", commandOnly: true, defaults: defaults) + [action.command]
+            if let master {
+                args = ["-F","/dev/null","-S",master,"-o","BatchMode=yes","-o","ProxyCommand=/usr/bin/false",
+                        "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-t","--",action.host.address,action.command]
+            } else {
+                args = sshOptions + action.host.sshArgs(socket: "", commandOnly: true, defaults: defaults) + [action.command]
+            }
         case .create(let path): exe = "/usr/bin/ssh-keygen"; args = ["-q", "-t", "ed25519", "-f", path, "-C", path.fileName]
         }
         let env = ProcessInfo.processInfo.environment
@@ -259,6 +266,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         timer = nil
         files?.follow(nil)
         files?.cancel()
+        files?.transfers.cancelAll()
 
         let sock = socket
         socket = ""
@@ -515,6 +523,7 @@ struct ShellView: View {
                 IconButton(icon: "plus.square.on.square", hint: L("Duplicate Tab", "Дублировать вкладку")) { ws.open(tab.destination) }
                 }
                 if let h = tab.host {
+                    ServerMenu(tab: tab)
                     IconButton(icon: "waveform.path.ecg", hint: L("Server monitoring", "Мониторинг сервера")) { tab.monitorEnabled.toggle() }
                         .foregroundStyle(tab.monitorEnabled ? Color.accent : .secondary)
                     if !paired {
@@ -540,7 +549,7 @@ struct ShellView: View {
                         .help(tab.ready ? L("Remote Files", "Файлы на сервере") : L("Available after SSH sign-in", "Доступно после входа по SSH"))
                 }
             }.padding(.horizontal, 16).frame(height: 46)
-            if tab.monitorEnabled, tab.live, tab.ready, let host = tab.host {
+            if tab.monitorEnabled, !tab.inspectingCharts, tab.live, tab.ready, let host = tab.host {
                 MonitorStrip(host: host.address, socket: tab.socket)
             }
             if ws.broadcast {

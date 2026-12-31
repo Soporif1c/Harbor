@@ -65,7 +65,7 @@ final class UpdateTests: XCTestCase {
     // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
     // folder. The optional GitHub check uses the published detached signature.
     func testPackagedUpgrade() throws {
-        let old = ReleaseVersion("0.1.2")!
+        let old = ReleaseVersion("0.1.3")!
         guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
             throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
         }
@@ -80,6 +80,11 @@ final class UpdateTests: XCTestCase {
         unpack.waitUntilExit()
         XCTAssertEqual(unpack.terminationStatus, 0)
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path), ["Harbor.app"])
+        let resources = app.appendingPathComponent("Contents/Resources")
+        let license = try String(contentsOf: resources.appendingPathComponent("Harbor-LICENSE.txt"), encoding: .utf8)
+        XCTAssertTrue(license.contains("https://github.com/Soporif1c/Harbor"))
+        XCTAssertTrue(license.contains("prior written permission"))
+        XCTAssertTrue(fm.fileExists(atPath: resources.appendingPathComponent("SwiftTerm-LICENSE.txt").path))
         let info = app.appendingPathComponent("Contents/Info.plist")
         var metadata = try XCTUnwrap(NSDictionary(contentsOf: info) as? [String: Any])
         let target = try XCTUnwrap(ReleaseVersion(try XCTUnwrap(metadata["CFBundleShortVersionString"] as? String)))

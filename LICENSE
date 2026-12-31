@@ -1,0 +1,32 @@
+Harbor Personal Use License
+Copyright (c) 2026 Soporif1c
+Original source: https://github.com/Soporif1c/Harbor
+
+1. Permission
+If you lawfully obtain a copy of Harbor, you may use, copy, build and
+modify it solely for your own personal, non-commercial purposes. This
+permission is non-exclusive and non-transferable.
+
+2. Attribution
+Keep this license, the copyright notice, the name Harbor and the original
+source URL above in every copy, including modified copies. Include them
+with source code and in the accompanying materials or resources of any
+compiled copy. Identify your modifications as your own.
+
+3. Other uses
+You need prior written permission from the copyright holder to distribute,
+publish, share or otherwise make Harbor or any part of it available to
+others, in source or binary form, modified or unmodified. Commercial use,
+use on behalf of an organization and sublicensing also require prior
+written permission. Attribution alone does not grant these rights.
+
+4. Scope
+These terms apply only to original Harbor materials. Third-party components
+retain their own licenses. In particular, SwiftTerm is provided under the
+MIT license in Resources/SwiftTerm-LICENSE.txt. Nothing here restricts rights
+you have under applicable law that cannot be limited by agreement.
+
+5. Warranty
+Harbor is provided as is, without warranties. To the fullest extent allowed
+by applicable law, the copyright holder is not liable for losses resulting
+from use of the software. All rights not expressly granted are reserved.

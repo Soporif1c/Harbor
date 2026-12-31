@@ -237,6 +237,11 @@ final class WorkspaceTests: XCTestCase {
         command.start(sshOptions: ["-F", "/dev/null", "-S", socket, "-o", "ProxyCommand=/usr/bin/false"])
         try await waitUntil { !command.live }
         XCTAssertTrue(command.success)
+        let tool = try Session(.command(.init(host: host, title: "Test", command: "printf harbor-preset")))
+        tool.start(master: socket)
+        try await waitUntil { !tool.live }
+        XCTAssertTrue(tool.success)
+        XCTAssertTrue(String(decoding: tool.view.getTerminal().getBufferAsData(), as: UTF8.self).contains("preset-ok"))
         XCTAssertTrue(String(decoding: command.view.getTerminal().getBufferAsData(), as: UTF8.self).contains("preset-ok"))
     }
 }

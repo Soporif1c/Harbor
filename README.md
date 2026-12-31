@@ -3,7 +3,7 @@
 <p align="center"><strong>SSH, SFTP and a local terminal for macOS</strong><br>
 Keep a shell open, watch server metrics and edit remote files in the same window.</p>
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
-<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.3"><b>Download 0.1.3</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
+<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.4"><b>Download 0.1.4</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp; <a href="#support-harbor">♥ Support</a></p>
 
 ![Harbor showing an SSH terminal, live server metrics and the SFTP browser](Docs/Media/workspace.png)
 
@@ -30,11 +30,20 @@ Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments
 | Reach an internal service | Set a jump host, local or remote port forwarding, or a SOCKS5 proxy. |
 | Protect a workspace | Lock the interface with Touch ID or your Mac password. Create a password-encrypted library backup. |
 
+## New in 0.1.4
+
+**Settings → Features** controls ten tools. Color-code servers, star remote folders and optionally restore tabs and split panes at launch.
+
+- **Files** · Queue files and folders, pause a transfer or drag a file between Finder and SSH tabs. Select a file and press Space to preview it. Edit configurations with highlighting, line numbers, search and an optional local backup.
+- **Server** · Open the tools menu to see charts and processes, read logs or manage Docker containers and systemd services.
+
+[Controls and local storage](Docs/Guide.md#workspace-features)
+
 ## Install
 
 **Apple Silicon · macOS 14 or later · English and Russian**
 
-1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.3). Compare its SHA-256 digest with `SHA256SUMS.txt`.
+1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.4). Compare its SHA-256 digest with `SHA256SUMS.txt`.
 2. Open the disk image and drag **Harbor.app** to Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block its first launch.
 3. Open **Settings → Language** with **⌘,**. Harbor follows macOS by default, using Russian for a Russian primary language and English otherwise. You can override it at any time.
 
@@ -55,3 +64,15 @@ open dist/Harbor.dmg
 The first command produces ZIP archives. Building the DMG also requires Python 3.11+ and network access. Drag Harbor from the disk image to Applications. Choose **Replace** if it is already installed. Eject the image and launch Harbor from Applications.
 
 The build uses the bundled [SwiftTerm](Resources/SwiftTerm-LICENSE.txt) sources and macOS OpenSSH. Run `./swift-local test` for local tests or follow the [SSH integration test instructions](Docs/Guide.md#development).
+
+## Support Harbor
+
+If Harbor makes your work easier, you can thank the developer with a voluntary donation. All features are available without donating.
+
+[![Donate via DonationAlerts](Docs/Media/support.svg)](https://www.donationalerts.com/r/taptishka)
+
+## License
+
+© 2026 Soporif1c · [Original Harbor repository](https://github.com/Soporif1c/Harbor)
+
+The [Harbor license](LICENSE) permits personal, non-commercial use. Keep the license, copyright notice and source URL in every copy and identify your changes. Distribution, publication, organizational or commercial use requires prior written permission from the copyright holder. SwiftTerm retains its [MIT license](Resources/SwiftTerm-LICENSE.txt).

@@ -393,6 +393,8 @@ final class SFTP {
         return (dir, entries.sorted { $0.folder != $1.folder ? $0.folder : $0.name.localizedStandardCompare($1.name) == .orderedAscending })
     }
 
+    var checkpoint: (() throws -> Void)?
+
     private func fetchRange(handle h: Data, expected: UInt64, writeChunk: (UInt64, Data) throws -> Void, progress: (UInt64) -> Void) throws {
         var inFlight = [UInt32: (offset: UInt64, length: Int)]()
         var pendingShort = [(offset: UInt64, length: Int)]()
@@ -423,6 +425,7 @@ final class SFTP {
 
         try enqueue()
         while !inFlight.isEmpty {
+            try checkpoint?()
             var packet = try receivePacket()
             let type = try packet.number(UInt8.self)
             let id = try packet.u32()
@@ -484,6 +487,7 @@ final class SFTP {
             try out.seek(toOffset: offset)
             try out.write(contentsOf: chunk)
         }, progress: progress)
+        try checkpoint?()
         try out.close()
         outClosed = true
         var dstStat = Darwin.stat()
@@ -529,6 +533,13 @@ final class SFTP {
         }
 
         while !doneReading || !inFlight.isEmpty {
+            do {
+                try checkpoint?()
+            } catch {
+                // Consume outstanding write replies so CLOSE and REMOVE can clean up.
+                for _ in 0..<inFlight.count { try drainOne() }
+                throw error
+            }
             while !doneReading && inFlight.count < Self.pipelineDepth {
                 guard let bytes = try readNext(), !bytes.isEmpty else {
                     doneReading = true
@@ -551,7 +562,7 @@ final class SFTP {
     }
 
     func upload(_ url: URL, to remote: String, overwrite: Bool = false, progress: (UInt64) -> Void) throws {
-        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         guard fd >= 0 else { throw Problem(L("Could not open the local file.", "Не удалось открыть локальный файл.")) }
         var st = Darwin.stat()
         guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
@@ -559,6 +570,36 @@ final class SFTP {
             throw Problem(L("Only regular files can be uploaded.", "Можно отправлять только обычные файлы."))
         }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try upload(file, to: remote, overwrite: overwrite, progress: progress)
+    }
+
+    func upload(_ file: FileHandle, to remote: String, overwrite: Bool, progress: (UInt64) -> Void) throws {
+        try stream(to: remote, overwrite: overwrite, readNext: { try file.read(upToCount: Self.chunkSize) }, progress: progress)
+    }
+
+    // Pass bounded blocks directly from one SFTP connection to another.
+    func forward(_ source: String, to recipient: SFTP, path: String, progress: (UInt64) -> Void) throws {
+        let item = try lstat(source)
+        guard item.regular, let size = item.size else { throw Problem(L("Regular files only", "Только обычные файлы")) }
+        let input = try handle(3, source, 1)
+        defer { try? close(input) }
+        var offset: UInt64 = 0
+        try recipient.stream(to: path, overwrite: false, readNext: {
+            let count = UInt32(min(UInt64(Self.chunkSize), max(1, size - offset)))
+            guard var reply = try self.request(5, 103, { $0.put(input); $0.put(offset); $0.put(count) }) else {
+                if offset == size { return nil }
+                throw Problem(L("Source truncated", "Исходный файл уменьшился"))
+            }
+            let data = try reply.blob()
+            guard !data.isEmpty, data.count <= Int(count), UInt64(data.count) <= size - offset else {
+                throw Problem(L("Source changed", "Исходный файл изменился"))
+            }
+            offset += UInt64(data.count)
+            return data
+        }, progress: progress)
+    }
+
+    private func stream(to remote: String, overwrite: Bool, readNext: () throws -> Data?, progress: (UInt64) -> Void) throws {
         guard let slash = remote.lastIndex(of: "/"), remote.last != "/" else {
             throw Problem(L("SFTP path not allowed.", "Недопустимый путь SFTP."))
         }
@@ -573,9 +614,8 @@ final class SFTP {
             guard created.regular, created.mode & 0o077 == 0 else {
                 throw Problem(L("The server did not confirm owner-only permissions. Upload canceled.", "Сервер не подтвердил закрытые права на файл. Отправка отменена."))
             }
-            try writeAllPipelined(handle: h, readNext: {
-                try file.read(upToCount: Self.chunkSize)
-            }, progress: progress)
+            try writeAllPipelined(handle: h, readNext: readNext, progress: progress)
+            try checkpoint?()
             closed = true
             try close(h)
             try rename(from: tmp, to: remote, overwrite: overwrite)
@@ -586,12 +626,12 @@ final class SFTP {
         }
     }
 
-    func readText(_ remote: String, maxBytes: UInt64 = 1_048_576) throws -> String {
-        let item = try stat(remote)
+    func readBytes(_ remote: String, maxBytes: UInt64) throws -> Data {
+        let item = try lstat(remote)
         guard item.regular else { throw Problem(L("Only regular text files can be edited.", "Редактировать можно только обычные текстовые файлы.")) }
         guard let expected = item.size else { throw Problem(L("The server did not report a file size.", "Сервер не сообщил размер файла.")) }
         guard expected <= maxBytes else {
-            throw Problem(L("This file exceeds the 1 MB editor limit. Download it to your Mac.", "Файл слишком большой для встроенного редактора (макс. 1 МБ). Скачайте его на Mac."))
+            throw Problem(L("File exceeds the size limit. Download it to your Mac.", "Файл превышает лимит размера. Скачайте его на Mac."))
         }
         let h = try handle(3, remote, 1)
         defer { try? close(h) }
@@ -600,6 +640,11 @@ final class SFTP {
             let start = Int(offset)
             bytes.replaceSubrange(start..<(start + chunk.count), with: chunk)
         }, progress: { _ in })
+        return Data(bytes)
+    }
+
+    func readText(_ remote: String, maxBytes: UInt64 = 1_048_576) throws -> String {
+        let bytes = try readBytes(remote, maxBytes: maxBytes)
         guard !bytes.contains(0), let text = String(bytes: bytes, encoding: .utf8) else {
             throw Problem(L("This file contains binary data or is not encoded in UTF-8.", "Файл содержит двоичные данные или не в кодировке UTF-8."))
         }
@@ -653,9 +698,18 @@ struct EditingFile: Identifiable {
     let path: String
     let name: String
     var content: String
+    let original: String
+
+    init(path: String, name: String, content: String) {
+        self.path = path
+        self.name = name
+        self.content = content
+        original = content
+    }
 }
 
 final class FileStore: ObservableObject {
+    var profileID: UUID?
     @Published var selectedName: String?
     @Published var path = "." {
         didSet { if !path.utf8.elementsEqual(oldValue.utf8) { selectedName = nil } }
@@ -697,7 +751,9 @@ final class FileStore: ObservableObject {
     @Published var progressFraction: Double?
     @Published var problem: String?
     @Published var editing: EditingFile?
-    private let host: String, socket: String
+    @Published var preview: FilePreview?
+    let host: String, socket: String
+    let transfers = TransferQueue()
     private var channel: SFTP?
     private var lastProgressUpdate: CFAbsoluteTime = 0
     init(host: String, socket: String) { self.host = host; self.socket = socket }
@@ -787,7 +843,7 @@ final class FileStore: ObservableObject {
         return true
     }
 
-    func upload(urls: [URL]? = nil) {
+    func upload(urls: [URL]? = nil, queued: Bool = false, confirmedDrop: Bool = false) {
         let targetDir = path
         let selected: [URL]
         if let urls {
@@ -796,11 +852,24 @@ final class FileStore: ObservableObject {
             let panel = NSOpenPanel()
             panel.prompt = L("Upload", "Отправить")
             panel.allowsMultipleSelection = true
-            panel.canChooseDirectories = false
+            panel.canChooseDirectories = queued
             guard panel.runModal() == .OK else { return }
             selected = panel.urls
         }
         guard !selected.isEmpty, stillIn(targetDir) else { return }
+        let folders = Set(selected.filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true })
+        if !folders.isEmpty {
+            guard queued else { problem = L("Enable the transfer queue to upload folders.", "Для отправки папок включите очередь."); return }
+            if !confirmedDrop {
+                let alert = NSAlert()
+                alert.messageText = L("Upload folders including hidden files?", "Загрузить папки вместе со скрытыми файлами?")
+                alert.informativeText = folders.prefix(5).map { RemoteItem.display($0.path) }.joined(separator: "\n") +
+                    "\n→ \(host)  \(RemoteItem.display(targetDir))"
+                alert.addButton(withTitle: L("Cancel", "Отмена"))
+                alert.addButton(withTitle: L("Upload", "Отправить"))
+                guard alert.runModal() == .alertSecondButtonReturn, stillIn(targetDir) else { return }
+            }
+        }
         let existingNames = Set(items.map(\.name))
         let conflicts = selected.filter { existingNames.contains($0.lastPathComponent) }
         guard Set(selected.map(\.lastPathComponent)).count == selected.count else {
@@ -829,6 +898,16 @@ final class FileStore: ObservableObject {
             }
         }
         guard !filesToSend.isEmpty, stillIn(targetDir) else { return }
+        if queued {
+            for url in filesToSend {
+                let target = child(url.lastPathComponent)
+                let replace = overwrite && existingNames.contains(url.lastPathComponent)
+                enqueue("↑ " + RemoteItem.display(url.lastPathComponent)) { worker in
+                    try worker.upload(url, to: target, overwrite: replace, directory: folders.contains(url))
+                }
+            }
+            return
+        }
         let totalCount = filesToSend.count
         load(targetDir) { client, _ in
             for (index, url) in filesToSend.enumerated() {
@@ -924,7 +1003,7 @@ final class FileStore: ObservableObject {
         } catch { problem = error.localizedDescription }
     }
 
-    func download(_ item: RemoteItem) {
+    func download(_ item: RemoteItem, queued: Bool = false) {
         let directory = path
         let panel = NSSavePanel()
         panel.nameFieldStringValue = item.displayName.replacingOccurrences(of: ":", with: "_")
@@ -932,6 +1011,12 @@ final class FileStore: ObservableObject {
         let source = child(item.name)
         var st = Darwin.stat()
         let approvedReplacement = lstat(url.path, &st) == 0
+        if queued && item.regular {
+            enqueue("↓ " + item.displayName) { worker in
+                try worker.download(source, to: url, replace: approvedReplacement)
+            }
+            return
+        }
         load(path) { client, _ in
             let freshSize = (try? client.stat(source).size) ?? item.size
             try client.download(source, to: url, expected: freshSize, replace: approvedReplacement) { count in
@@ -940,7 +1025,9 @@ final class FileStore: ObservableObject {
         }
     }
 
-    func editText(_ item: RemoteItem) {
+    func previewItem(_ item: RemoteItem) { editText(item, previewOnly: true) }
+
+    func editText(_ item: RemoteItem, previewOnly: Bool = false) {
         guard !busy else { return }
         let target = child(item.name)
         busy = true
@@ -957,6 +1044,16 @@ final class FileStore: ObservableObject {
                 }
                 do {
                     try client.start()
+                    if previewOnly {
+                        let data = try client.readBytes(target, maxBytes: 8 * 1024 * 1024)
+                        let result = try FilePreview(name: item.displayName, data: data)
+                        DispatchQueue.main.async {
+                            self.busy = false
+                            self.status = ""
+                            self.preview = result
+                        }
+                        return
+                    }
                     let text = try client.readText(target)
                     DispatchQueue.main.async {
                         self.busy = false
@@ -976,11 +1073,11 @@ final class FileStore: ObservableObject {
         }
     }
 
-    func saveText(_ file: EditingFile) {
+    func saveText(_ file: EditingFile, backup: Bool = false) {
         guard !busy else { return }
         guard file.content.utf8.count <= 1_048_576 else { problem = L("The editor limit is 1 MB.", "Лимит редактора — 1 МБ."); return }
         load(path) { client, _ in
-            try client.writeText(file.content, to: file.path)
+            try client.saveEdit(file, backup: backup)
             DispatchQueue.main.async { self.editing = nil }
         }
     }
@@ -1035,7 +1132,9 @@ final class FileStore: ObservableObject {
 struct RemoteFileRow: View {
     let item: RemoteItem
     @Binding var selection: String?
+    var preview: (() -> Void)? = nil
     let activate: () -> Void
+    @FocusState private var focused: Bool
 
     private var label: some View {
         HStack(spacing: 6) {
@@ -1060,8 +1159,16 @@ struct RemoteFileRow: View {
             } else {
                 label
                     .background(selected ? Color.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    .onTapGesture { selection = item.id }
+                    .onTapGesture { selection = item.id; focused = true }
                     .simultaneousGesture(TapGesture(count: 2).onEnded { activate() })
+                    .focusable()
+                    .focused($focused)
+                    .focusEffectDisabled()
+                    .onKeyPress(.space) {
+                        guard selected, let preview else { return .ignored }
+                        preview()
+                        return .handled
+                    }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityAction { selection = item.id }
@@ -1074,12 +1181,16 @@ struct RemoteFileRow: View {
 }
 
 struct FilePane: View {
+    @EnvironmentObject var ws: Workspace
     @ObservedObject var store: FileStore
     @Binding var followTerminal: Bool
     var local: MacFolder? = nil
     var onInsertPath: (String) -> Void = { _ in }
     @State private var hidden = false
     @State private var filter = ""
+    @State private var choosing = false
+    @State private var marked = Set<String>()
+    private var queued: Bool { ws.features.enabled(.transfers) }
     @State private var pathDraft = "."
     @State private var dropTarget = false
     @State private var confirmationPath = ""
@@ -1100,16 +1211,74 @@ struct FilePane: View {
 
     private func activate(_ item: RemoteItem, in directory: String) {
         guard store.stillIn(directory), store.items.contains(item) else { return }
-        if item.regular, let local { store.sendToMac(item, folder: local) }
+        if choosing && queued { mark(item) }
+        else if item.regular, let local {
+            if queued { store.receive([item], local: local) }
+            else { store.sendToMac(item, folder: local) }
+        } else if item.regular { store.download(item, queued: queued) }
         else { store.openItem(item) }
+    }
+
+    private func fileRow(_ item: RemoteItem, in directory: String) -> some View {
+        HStack(spacing: 3) {
+            if choosing && queued && (item.folder || item.regular) {
+                Button { mark(item) } label: { Image(systemName: marked.contains(item.id) ? "checkmark.circle.fill" : "circle") }
+                    .buttonStyle(.plain)
+            }
+            RemoteFileRow(item: item, selection: $store.selectedName, preview: ws.features.enabled(.preview) && item.regular ? {
+                store.previewItem(item)
+            } : nil) { activate(item, in: directory) }
+            if ws.features.enabled(.drag), item.regular {
+                DragGrip(store: store, item: item).frame(width: 19, height: 22)
+                    .help(L("Drag to Finder, Mac pane or another SSH tab", "Перетащите в Finder, на Mac или другую вкладку SSH"))
+            }
+        }
+        .contextMenu {
+            if item.folder {
+                if queued {
+                    Button(L("Download Folder…", "Скачать папку…")) { store.receive([item], local: local) }
+                } else { EnableFeature(feature: .transfers) }
+            }
+            if item.folder || item.symlink {
+                Button(L("Open", "Открыть")) { store.openItem(item) }
+            }
+            if item.regular {
+                if ws.features.enabled(.preview) {
+                    Button(L("Quick Preview · Space", "Быстрый просмотр · Пробел")) { store.previewItem(item) }
+                } else { EnableFeature(feature: .preview) }
+                if let local { Button(L("Download to Mac Folder", "В папку на Mac")) {
+                    if queued { store.receive([item], local: local) } else { store.sendToMac(item, folder: local) }
+                } }
+                Button(L("Download…", "Скачать…")) { store.download(item, queued: queued) }
+                Button(L("Edit Text…", "Редактировать текст…")) { store.editText(item) }
+                if !ws.features.enabled(.editor) { EnableFeature(feature: .editor) }
+                if !ws.features.enabled(.drag) { EnableFeature(feature: .drag) }
+            }
+            Divider()
+            Button(L("Insert Path in Terminal", "Вставить путь в терминал")) { onInsertPath(store.child(item.name)) }
+            Button(L("Copy Path", "Копировать путь")) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(store.child(item.name), forType: .string)
+            }
+            Divider()
+            Button(L("Rename…", "Переименовать…")) { confirmationPath = directory; renameDraft = item.name; renaming = item }
+            Button(L("Permissions (chmod)…", "Права доступа (chmod)…")) { confirmationPath = directory; chmodDraft = String(format: "%03o", item.mode & 0o777); chmodTarget = item }
+            Button(item.folder ? L("Delete Empty Folder…", "Удалить пустую папку…") : L("Delete…", "Удалить…"), role: .destructive) { confirmationPath = directory; deleting = item }
+        }
+    }
+
+    private func mark(_ item: RemoteItem) {
+        if !marked.insert(item.id).inserted { marked.remove(item.id) }
     }
 
     var body: some View {
         let directory = store.path
         let visible = visibleItems
+        let batch = visible.filter { marked.contains($0.id) }
         let selected = visible.first { $0.id == store.selectedName && $0.regular }
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
+                if let id = store.profileID, ws.library.hosts.contains(where: { $0.id == id }) { FolderStars(store: store, id: id) }
                 IconButton(icon: "arrow.up", hint: L("Up One Level", "На уровень выше")) { store.load(store.child("..")) }
                 TextField(L("Path", "Путь"), text: $pathDraft)
                     .textFieldStyle(.roundedBorder)
@@ -1129,6 +1298,11 @@ struct FilePane: View {
                         Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 6).padding(.vertical, 4).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                if queued {
+                    IconButton(icon: choosing ? "checkmark.circle.fill" : "checklist", hint: L("Select files and folders", "Выбрать файлы и папки")) {
+                        choosing.toggle(); marked.removeAll()
+                    }
+                }
                 IconButton(icon: "folder.badge.plus", hint: L("New Folder", "Новая папка")) { confirmationPath = directory; newFolderName = ""; showNewFolder = true }
                 IconButton(icon: hidden ? "eye" : "eye.slash", hint: L("Hidden Files", "Скрытые файлы")) { hidden.toggle() }
                 IconButton(icon: followTerminal ? "link.circle.fill" : "link.circle", hint: L("Follow Terminal Directory", "Следовать за каталогом терминала")) {
@@ -1143,29 +1317,7 @@ struct FilePane: View {
                             .font(.caption).foregroundStyle(.secondary).padding(.vertical, 16)
                     }
                     ForEach(visible) { item in
-                        RemoteFileRow(item: item, selection: $store.selectedName) {
-                            activate(item, in: directory)
-                        }
-                        .contextMenu {
-                            if item.folder || item.symlink {
-                                Button(L("Open", "Открыть")) { store.openItem(item) }
-                            }
-                            if item.regular {
-                                if let local { Button(L("Download to Mac Folder", "В папку на Mac")) { store.sendToMac(item, folder: local) } }
-                                Button(L("Download…", "Скачать…")) { store.download(item) }
-                                Button(L("Edit Text…", "Редактировать текст…")) { store.editText(item) }
-                            }
-                            Divider()
-                            Button(L("Insert Path in Terminal", "Вставить путь в терминал")) { onInsertPath(store.child(item.name)) }
-                            Button(L("Copy Path", "Копировать путь")) {
-                                NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(store.child(item.name), forType: .string)
-                            }
-                            Divider()
-                            Button(L("Rename…", "Переименовать…")) { confirmationPath = directory; renameDraft = item.name; renaming = item }
-                            Button(L("Permissions (chmod)…", "Права доступа (chmod)…")) { confirmationPath = directory; chmodDraft = String(format: "%03o", item.mode & 0o777); chmodTarget = item }
-                            Button(item.folder ? L("Delete Empty Folder…", "Удалить пустую папку…") : L("Delete…", "Удалить…"), role: .destructive) { confirmationPath = directory; deleting = item }
-                        }
+                        fileRow(item, in: directory)
                     }
                 }
             }
@@ -1177,17 +1329,23 @@ struct FilePane: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                store.upload(urls: urls)
-                return !urls.isEmpty
+                guard ws.features.enabled(.drag), !ws.locked, store.loaded, !urls.isEmpty else { return false }
+                store.confirmDrop(urls, queued: queued)
+                return true
             } isTargeted: { dropTarget = $0 }
             Divider()
             if store.busy, let frac = store.progressFraction {
                 ProgressView(value: frac).progressViewStyle(.linear)
             }
             HStack {
-                Button(L("Upload", "Отправить"), systemImage: "arrow.up.doc") { store.upload() }
+                Button(L("Upload", "Отправить"), systemImage: "arrow.up.doc") { store.upload(queued: queued) }
                 Spacer()
-                if let selected, !store.busy {
+                if choosing && queued {
+                    Button(L("Download", "Скачать") + " (\(batch.count))") {
+                        store.receive(batch, local: local)
+                        marked = []; choosing = false
+                    }.disabled(batch.isEmpty)
+                } else if let selected, !store.busy {
                     Button(local == nil ? L("Download…", "Скачать…") : L("To Mac", "На Mac"),
                            systemImage: local == nil ? "arrow.down.doc" : "arrow.left") {
                         activate(selected, in: directory)
@@ -1199,6 +1357,7 @@ struct FilePane: View {
             }
         }
         .disabled(store.busy)
+        .safeAreaInset(edge: .bottom) { QueueBar(queue: store.transfers) }
         .padding(12)
         .safeAreaInset(edge: .bottom) {
             if store.busy {
@@ -1210,7 +1369,9 @@ struct FilePane: View {
             pathDraft = RemoteItem.display(store.path)
             if !store.loaded { store.load(store.path) }
         }
+        .onChange(of: queued) { _, _ in marked = []; choosing = false }
         .onChange(of: store.path) { _, value in
+            marked = []
             pathDraft = RemoteItem.display(value)
         }
         .alert("SFTP", isPresented: Binding(get: { store.editing == nil && store.problem != nil }, set: { _ in store.problem = nil })) {} message: {
@@ -1239,8 +1400,9 @@ struct FilePane: View {
         } message: { item in
             Text(item.folder ? L("This will delete the empty folder “\(item.displayName)”.", "Пустая папка «\(item.displayName)» будет удалена.") : L("This will permanently delete “\(item.displayName)”.", "Файл «\(item.displayName)» будет удалён без возможности восстановления."))
         }
+        .sheet(item: $store.preview) { preview in PreviewSheet(preview: preview) }
         .sheet(item: $store.editing) { file in
-            RemoteEditorSheet(store: store, file: file) { updated in store.saveText(updated) }
+            RemoteEditorSheet(store: store, file: file, enhanced: ws.features.enabled(.editor))
         }
     }
 }
@@ -1249,7 +1411,9 @@ struct RemoteEditorSheet: View {
     @ObservedObject var store: FileStore
     @Environment(\.dismiss) var dismiss
     @State var file: EditingFile
-    var onSave: (EditingFile) -> Void
+    var enhanced: Bool
+    @State private var backup = true
+    @State private var findRequest = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1262,16 +1426,26 @@ struct RemoteEditorSheet: View {
                 Spacer()
                 Text(L("\(file.content.utf8.count) bytes", "\(file.content.utf8.count) байт")).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            TextEditor(text: $file.content)
-                .font(.system(size: 13, design: .monospaced))
-                .frame(minHeight: 340)
-                .padding(4)
-                .background(.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            if enhanced {
+                HStack {
+                    Toggle(L("Back up on this Mac before saving", "Копия на Mac перед сохранением"), isOn: $backup)
+                        .help(L("Unencrypted, owner-only copy in Application Support", "Незашифрованная копия в Application Support с доступом только владельцу"))
+                    Button(L("Backups", "Копии")) {
+                        do { NSWorkspace.shared.open(try EditorBackup.folder()) } catch { store.problem = error.localizedDescription }
+                    }
+                    Spacer()
+                    Button(L("Find", "Найти"), systemImage: "magnifyingglass") { findRequest += 1 }.keyboardShortcut("f")
+                }
+                CodeEditor(text: $file.content, findRequest: findRequest)
+                    .frame(minHeight: 305)
+            } else {
+                TextEditor(text: $file.content).font(.system(size: 13, design: .monospaced)).frame(minHeight: 340)
+            }
             HStack {
                 Text(store.busy ? L("Saving…", "Сохранение…") : L("UTF-8 · Atomic file replacement", "UTF-8 · Атомарная замена файла")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button(L("Cancel", "Отмена")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("Save", "Сохранить")) { onSave(file) }.buttonStyle(Primary()).keyboardShortcut("s", modifiers: .command)
+                Button(L("Save", "Сохранить")) { store.saveText(file, backup: enhanced && backup) }.buttonStyle(Primary()).keyboardShortcut("s", modifiers: .command)
             }
         }
         .padding(22)
