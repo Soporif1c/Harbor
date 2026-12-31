@@ -1,0 +1,74 @@
+name: Harbor release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Publish the version in Info.plist from main
+        required: true
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: harbor-release
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    if: github.repository == 'Soporif1c/Harbor' && github.event.repository.private && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: macos-26
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          version=$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          swift --version
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - name: Run offline tests
+        run: ./swift-local test -c release
+      - name: Build and verify ZIPs and disk image
+        run: |
+          ./build.sh
+          ./Packaging/dmg.sh
+          HARBOR_TEST_DIST="$PWD/dist" ./swift-local test -c release --filter testPackagedUpgrade
+          git ls-files | LC_ALL=C sort > .build/expected.txt
+          unzip -Z1 dist/Harbor-Source.zip | LC_ALL=C sort > .build/actual.txt
+          diff -u .build/expected.txt .build/actual.txt
+          swiftc Packaging/Sign.swift -o .build/verify-release
+      - name: Sign release ZIP
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          HARBOR_UPDATE_KEY: ${{ secrets.HARBOR_UPDATE_KEY }}
+        run: .build/verify-release sign
+      - name: Verify signature and publish
+        if: github.event_name == 'push' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          .build/verify-release
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
+          (cd dist && shasum -a 256 Harbor.dmg Harbor-macOS.zip Harbor-macOS.zip.sig Harbor-Source.zip > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
+          if [[ "$GITHUB_REF_TYPE" == branch ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --silent 2>/dev/null; then exit 1; fi
+          fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "Harbor ${TAG#v} for macOS" --notes-file Packaging/release.md \
+            dist/Harbor.dmg dist/Harbor-macOS.zip dist/Harbor-macOS.zip.sig dist/Harbor-Source.zip dist/SHA256SUMS.txt

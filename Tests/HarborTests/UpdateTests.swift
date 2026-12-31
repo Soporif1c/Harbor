@@ -1,0 +1,91 @@
+import CryptoKit
+import XCTest
+@testable import Harbor
+
+final class UpdateTests: XCTestCase {
+    let old = ReleaseVersion("0.1.0")!
+    let next = ReleaseVersion("0.1.1")!
+
+    func testVersionAndReleasePolicy() throws {
+        for bad in ["v0.1.1", "1.1", "1.0.0-beta", "01.0.0", "1.-1.2", "1..0", "1.0.0\n", "1.0.0/"] {
+            XCTAssertNil(ReleaseVersion(bad))
+        }
+        XCTAssertGreaterThan(ReleaseVersion("0.10.0")!, ReleaseVersion("0.9.9")!)
+        func release(_ tag: String, _ draft: Bool = false, _ beta: Bool = false) -> HarborRelease {
+            HarborRelease(tag_name: tag, draft: draft, prerelease: beta, assets: [])
+        }
+        XCTAssertNil(try release("v0.1.1", true).newer(than: old))
+        XCTAssertNil(try release("v0.1.1", false, true).newer(than: old))
+        XCTAssertNil(try release("v0.1.0").newer(than: next))
+        XCTAssertNil(try release("v0.1.1").newer(than: next))
+        XCTAssertEqual(try release("v0.1.1").newer(than: old), next)
+        XCTAssertThrowsError(try release("0.1.1").newer(than: old))
+    }
+
+    func testAssetLimitsAndNames() throws {
+        let good = HarborRelease.Asset(id: 1, name: "asset", size: 64)
+        func get(_ items: [HarborRelease.Asset]) throws -> Int {
+            try HarborRelease(tag_name: "v0.1.1", draft: false, prerelease: false, assets: items)
+                .asset("asset", limit: 64).id
+        }
+        XCTAssertEqual(try get([good]), 1)
+        XCTAssertThrowsError(try get([good,good]))
+        XCTAssertThrowsError(try get([]))
+        XCTAssertThrowsError(try get([.init(id: 1, name: "asset", size: 65)]))
+        XCTAssertThrowsError(try get([.init(id: -1, name: "asset", size: 5)]))
+        XCTAssertThrowsError(try get([.init(id: 1, name: "../asset", size: 5)]))
+        XCTAssertFalse(VerifiedUpdate.installed(URL(fileURLWithPath: "/Volumes/Harbor/Harbor.app")))
+    }
+
+    func testSignatureBindsVersionAndExactArchive() throws {
+        let key = Curve25519.Signing.PrivateKey()
+        let data = Data("fixture".utf8)
+        let signature = try key.signature(for: Data("Harbor-update-v1\n0.1.1\n".utf8) + data)
+        let pub = key.publicKey.rawRepresentation
+        func verify(_ version: ReleaseVersion, _ bytes: Data, _ publicKey: Data) throws -> VerifiedUpdate {
+            try VerifiedUpdate(version: version, archive: bytes, signature: signature, publicKey: publicKey)
+        }
+        XCTAssertEqual(try verify(next, data, pub).version, next)
+        XCTAssertThrowsError(try verify(next, data + Data([0]), pub))
+        XCTAssertThrowsError(try verify(old, data, pub))
+        XCTAssertThrowsError(try verify(next, data, Curve25519.Signing.PrivateKey().publicKey.rawRepresentation))
+    }
+
+    // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
+    // folder. The optional GitHub check uses the published detached signature.
+    func testPackagedUpgrade() throws {
+        guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
+            throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
+        }
+        let dist = URL(fileURLWithPath: path)
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let app = dir.appendingPathComponent("Harbor.app")
+        try fm.copyItem(at: dist.appendingPathComponent("Harbor.app"), to: app)
+        let info = app.appendingPathComponent("Contents/Info.plist")
+        var metadata = try XCTUnwrap(NSDictionary(contentsOf: info) as? [String: Any])
+        let target = try XCTUnwrap(ReleaseVersion(try XCTUnwrap(metadata["CFBundleShortVersionString"] as? String)))
+        let publicKey = try VerifiedUpdate.readKey(app)
+        let update: VerifiedUpdate
+        if ProcessInfo.processInfo.environment["HARBOR_TEST_RELEASE"] == "1" {
+            update = try XCTUnwrap(ReleaseClient.fetch(current: old, publicKey: publicKey))
+            XCTAssertNil(try ReleaseClient.fetch(current: target, publicKey: publicKey))
+        } else {
+            let archive = try Data(contentsOf: dist.appendingPathComponent("Harbor-macOS.zip"))
+            let key = Curve25519.Signing.PrivateKey()
+            let signature = try key.signature(for: Data("Harbor-update-v1\n\(target.value)\n".utf8) + archive)
+            update = try VerifiedUpdate(version: target, archive: archive, signature: signature,
+                                        publicKey: key.publicKey.rawRepresentation)
+        }
+        XCTAssertEqual(target, update.version)
+        XCTAssertThrowsError(try update.replace(app, current: target))
+        XCTAssertThrowsError(try update.replace(app, current: old))
+        metadata["CFBundleShortVersionString"] = old.value
+        try PropertyListSerialization.data(fromPropertyList: metadata, format: .xml, options: 0).write(to: info)
+        try update.replace(app, current: old)
+        XCTAssertEqual(NSDictionary(contentsOf: info)?["CFBundleShortVersionString"] as? String, target.value)
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: dir.path), ["Harbor.app"])
+    }
+}

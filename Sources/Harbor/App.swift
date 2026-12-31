@@ -11,7 +11,16 @@ import SwiftUI
             WorkspaceGate().environmentObject(ws)
                 .environment(\.locale, LanguageSettings.shared.locale)
                 .preferredColorScheme(theme == "auto" ? nil : (theme == "light" ? .light : .dark))
-                .onAppear { app.ws = ws }
+                .onAppear {
+                    app.ws = ws
+                    if !ws.locked { Updates.shared.scheduledCheck() }
+                }
+                .onChange(of: ws.locked) { _, locked in
+                    if !locked { Updates.shared.scheduledCheck() }
+                }
+                .onReceive(Timer.publish(every: 3600, on: .main, in: .common).autoconnect()) { _ in
+                    if !ws.locked { Updates.shared.scheduledCheck() }
+                }
         }.windowStyle(.hiddenTitleBar).defaultSize(width: 1120, height: 750)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -29,6 +38,12 @@ import SwiftUI
                         if let tab = ws.current { ws.close(tab) } else { NSApp.keyWindow?.performClose(nil) }
                     }.keyboardShortcut("w")
                 }
+            }
+            CommandGroup(after: .appInfo) {
+                Button(L("Check for Updates…", "Проверить обновления…")) {
+                    ws.panel = .settings
+                    Updates.shared.check()
+                }.disabled(ws.locked || ws.panel != nil)
             }
             CommandGroup(replacing: .appSettings) {
                 if !ws.locked {
@@ -62,6 +77,7 @@ import SwiftUI
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var ws: Workspace?
     func applicationDidFinishLaunching(_ notification: Notification) { NSApp.activate(ignoringOtherApps: true) }
+    func applicationWillTerminate(_ notification: Notification) { Updates.shared.installOnQuit() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let ws, ws.tabs.contains(where: { $0.live || $0.retryDelay != nil }) else { return .terminateNow }

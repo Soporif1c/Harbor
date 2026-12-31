@@ -543,6 +543,8 @@ struct Preferences: View {
                     Button(L("Reset Library…", "Сбросить базу…"), role: .destructive) { ws.resetCorruptedLibrary() }
                 }
             }
+            Divider()
+            UpdateControls()
             HStack {
                 Text("Harbor \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")   ·   SwiftTerm + OpenSSH").foregroundStyle(.secondary)
                 Spacer()

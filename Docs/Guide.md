@@ -72,3 +72,15 @@ zsh Tests/Integration/local-ssh.sh -c release
 ```
 
 The terminal is based on [SwiftTerm 1.21.0](https://github.com/migueldeicaza/SwiftTerm/tree/v1.21.0) under the [MIT license](../Resources/SwiftTerm-LICENSE.txt). Local changes include OSC 52 clipboard restrictions, paste snapshots, process cleanup and file descriptor isolation. Harbor does not include RDP, VNC, an X server, PPK conversion or cloud sync.
+
+## Updates
+
+Install the DMG manually once when moving from 0.1.0. For automatic updates keep Harbor.app in a writable /Applications or ~/Applications folder. The private repository requires GitHub CLI in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin. Run `gh auth login --hostname github.com` if needed. Harbor invokes gh for the latest stable release and two assets. Profile data and SSH keys are never sent. No access token is bundled.
+
+Harbor checks after launch or unlock and once a day while open. Use **Harbor → Check for Updates** for a manual check. The app verifies the ZIP with a pinned Ed25519 public key, then checks the bundle ID, version, minimum system and local code signature before an atomic swap. The update takes effect on the next launch. Canceling a quit keeps your sessions running. To turn off automatic checks and installation, clear **Settings → Update on quit**. You can still check manually and select **Quit and Install**. If GitHub CLI or folder permissions are unavailable, download the DMG from Releases.
+
+## Packaging
+
+Run `./build.sh` and then `./Packaging/dmg.sh` with Python 3.11+ and network access for the pinned packaging tools. Run `HARBOR_TEST_DIST="$PWD/dist" ./swift-local test -c release --filter testPackagedUpgrade` to test a swap on a disposable copy.
+
+For a new release, increment both version fields in Resources/Info.plist and update the documentation. From main, run the Harbor release workflow with Publish enabled, or push a matching vX.Y.Z tag. A manual run without Publish only tests and packages. Only trusted maintainers should have write access. Keep the signing key in the HARBOR_UPDATE_KEY repository secret. Loss of that key requires a manual installation to establish a new trust anchor. The update signature is independent of Apple notarization.
