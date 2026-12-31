@@ -177,8 +177,20 @@ final class SFTP {
         if closeOutput {
             try? output.fileHandleForReading.close()
         }
-        if process.processIdentifier > 0 && !process.isRunning {
-            process.waitUntilExit()
+        if process.processIdentifier > 0 {
+            if !process.isRunning {
+                process.waitUntilExit()
+            } else {
+                let proc = process
+                DispatchQueue.global(qos: .utility).async {
+                    let deadline = ProcessInfo.processInfo.systemUptime + 0.5
+                    while proc.isRunning && ProcessInfo.processInfo.systemUptime < deadline {
+                        usleep(20_000)
+                    }
+                    if proc.isRunning { kill(proc.processIdentifier, SIGKILL) }
+                    proc.waitUntilExit()
+                }
+            }
         }
     }
 
@@ -699,6 +711,7 @@ struct EditingFile: Identifiable {
     let name: String
     var content: String
     let original: String
+    var keepBackup = true
 
     init(path: String, name: String, content: String) {
         self.path = path
@@ -737,9 +750,9 @@ final class FileStore: ObservableObject {
     private func scheduleFollow() {
         followWork?.cancel()
         followWork = nil
-        guard pendingPath != nil, !busy else { return }
+        guard pendingPath != nil, !busy, editing == nil, preview == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.busy, let directory = self.pendingPath else { return }
+            guard let self, !self.busy, self.editing == nil, self.preview == nil, let directory = self.pendingPath else { return }
             self.pendingPath = nil
             if !self.loaded || self.path != directory { self.load(directory) }
         }
@@ -750,8 +763,12 @@ final class FileStore: ObservableObject {
     @Published var status = ""
     @Published var progressFraction: Double?
     @Published var problem: String?
-    @Published var editing: EditingFile?
-    @Published var preview: FilePreview?
+    @Published var editing: EditingFile? {
+        didSet { if editing == nil && pendingPath != nil { scheduleFollow() } }
+    }
+    @Published var preview: FilePreview? {
+        didSet { if preview == nil && pendingPath != nil { scheduleFollow() } }
+    }
     let host: String, socket: String
     let transfers = TransferQueue()
     private var channel: SFTP?
@@ -890,11 +907,12 @@ final class FileStore: ObservableObject {
                 alert.addButton(withTitle: L("Skip Existing", "Пропустить существующие"))
             }
             let reply = alert.runModal()
-            if reply == .alertFirstButtonReturn { return }
             if reply == .alertSecondButtonReturn {
                 overwrite = true
-            } else {
+            } else if reply == .alertThirdButtonReturn {
                 filesToSend = selected.filter { !existingNames.contains($0.lastPathComponent) }
+            } else {
+                return
             }
         }
         guard !filesToSend.isEmpty, stillIn(targetDir) else { return }
@@ -1071,6 +1089,12 @@ final class FileStore: ObservableObject {
             status = ""
             problem = error.localizedDescription
         }
+    }
+
+    func preserveDraft(_ file: EditingFile) {
+        // A dismissed or replaced editor must never be brought back by an old sheet.
+        guard editing?.id == file.id else { return }
+        editing = file
     }
 
     func saveText(_ file: EditingFile, backup: Bool = false) {
@@ -1330,7 +1354,7 @@ struct FilePane: View {
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                guard ws.features.enabled(.drag), !ws.locked, store.loaded, !urls.isEmpty else { return false }
+                guard ws.features.enabled(.drag), !ws.locked, store.loaded, !store.busy, !urls.isEmpty else { return false }
                 store.confirmDrop(urls, queued: queued)
                 return true
             } isTargeted: { dropTarget = $0 }
@@ -1413,7 +1437,6 @@ struct RemoteEditorSheet: View {
     @Environment(\.dismiss) var dismiss
     @State var file: EditingFile
     var enhanced: Bool
-    @State private var backup = true
     @State private var findRequest = 0
 
     var body: some View {
@@ -1429,7 +1452,7 @@ struct RemoteEditorSheet: View {
             }
             if enhanced {
                 HStack {
-                    Toggle(L("Back up on this Mac before saving", "Копия на Mac перед сохранением"), isOn: $backup)
+                    Toggle(L("Back up on this Mac before saving", "Копия на Mac перед сохранением"), isOn: $file.keepBackup)
                         .help(L("Unencrypted, owner-only copy in Application Support", "Незашифрованная копия в Application Support с доступом только владельцу"))
                     Button(L("Backups", "Копии")) {
                         do { NSWorkspace.shared.open(try EditorBackup.folder()) } catch { store.problem = error.localizedDescription }
@@ -1445,13 +1468,16 @@ struct RemoteEditorSheet: View {
             HStack {
                 Text(store.busy ? L("Saving…", "Сохранение…") : L("UTF-8 · Atomic file replacement", "UTF-8 · Атомарная замена файла")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(L("Cancel", "Отмена")) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(L("Save", "Сохранить")) { store.saveText(file, backup: enhanced && backup) }.buttonStyle(Primary()).keyboardShortcut("s", modifiers: .command)
+                Button(L("Cancel", "Отмена")) { store.editing = nil; dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Save", "Сохранить")) { store.saveText(file, backup: enhanced && file.keepBackup) }.buttonStyle(Primary()).keyboardShortcut("s", modifiers: .command)
             }
         }
         .padding(22)
         .frame(width: 680, height: 470)
         .disabled(store.busy).interactiveDismissDisabled(store.busy)
+        .onDisappear {
+            store.preserveDraft(file)
+        }
         .alert("SFTP", isPresented: Binding(get: { store.problem != nil }, set: { _ in store.problem = nil })) {} message: { Text(store.problem ?? "") }
     }
 }

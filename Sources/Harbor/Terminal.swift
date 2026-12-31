@@ -266,7 +266,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         timer = nil
         files?.follow(nil)
         files?.cancel()
-        files?.transfers.cancelAll()
+        files?.transfers.cancelAll(immediate: true)
 
         let sock = socket
         socket = ""

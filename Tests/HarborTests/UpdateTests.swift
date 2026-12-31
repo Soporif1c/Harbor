@@ -33,6 +33,16 @@ final class UpdateTests: XCTestCase {
         XCTAssertThrowsError(try release("0.1.1").newer(than: old))
     }
 
+    func testPublicReleaseRedirects() {
+        for host in ["api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"] {
+            XCTAssertTrue(ReleaseClient.allowed(URL(string: "https://" + host + "/asset")))
+        }
+        for url in ["https://example.org/", "http://api.github.com/", "https://api.github.com.invalid/a",
+                    "https://api.github.com:9443/", "https://user@api.github.com/", "file:///tmp/archive"] {
+            XCTAssertFalse(ReleaseClient.allowed(URL(string: url)))
+        }
+    }
+
     func testAssetLimitsAndNames() throws {
         let good = HarborRelease.Asset(id: 1, name: "asset", size: 64)
         func get(_ items: [HarborRelease.Asset]) throws -> Int {
@@ -64,8 +74,8 @@ final class UpdateTests: XCTestCase {
 
     // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
     // folder. The optional GitHub check uses the published detached signature.
-    func testPackagedUpgrade() throws {
-        let old = ReleaseVersion("0.1.3")!
+    func testPackagedUpgrade() async throws {
+        let old = ReleaseVersion("0.1.4")!
         guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
             throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
         }
@@ -91,8 +101,10 @@ final class UpdateTests: XCTestCase {
         let publicKey = try VerifiedUpdate.readKey(app)
         let update: VerifiedUpdate
         if ProcessInfo.processInfo.environment["HARBOR_TEST_RELEASE"] == "1" {
-            update = try XCTUnwrap(ReleaseClient.fetch(current: old, publicKey: publicKey))
-            XCTAssertNil(try ReleaseClient.fetch(current: target, publicKey: publicKey))
+            let published = try await ReleaseClient.fetch(current: old, publicKey: publicKey)
+            update = try XCTUnwrap(published)
+            let repeated = try await ReleaseClient.fetch(current: target, publicKey: publicKey)
+            XCTAssertNil(repeated)
         } else {
             let archive = try Data(contentsOf: zip)
             let key = Curve25519.Signing.PrivateKey()

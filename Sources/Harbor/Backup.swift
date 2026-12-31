@@ -106,10 +106,7 @@ struct BackupSheet: View {
                     Spacer()
                     Button(L("Replace Library", "Заменить библиотеку"), role: .destructive) {
                         guard !ws.locked, !ws.readOnly else { return }
-                        var restored = preview
-                        restored.collectKeys()
-                        ws.library = restored
-                        ws.query = ""; ws.quickKey = ""; ws.broadcast = false
+                        ws.replaceLibrary(preview)
                         dismiss()
                     }
                 }

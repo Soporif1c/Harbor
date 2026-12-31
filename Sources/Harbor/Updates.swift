@@ -48,8 +48,8 @@ enum UpdateError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable:
-            return L("Check your connection and GitHub CLI access (gh auth login).",
-                     "Проверьте сеть и вход в GitHub CLI (gh auth login).")
+            return L("Cannot reach GitHub Releases. Check your connection.",
+                     "Не удалось получить релиз с GitHub. Проверьте подключение.")
         case .invalid:
             return L("Update verification failed. Nothing was installed.",
                      "Обновление не прошло проверку. Установка отменена.")
@@ -60,68 +60,64 @@ enum UpdateError: LocalizedError {
     }
 }
 
-// gh authenticates on its own. Never read credentials, run a shell, or follow
-// URLs supplied by a release. Only numeric asset IDs enter the API path.
+// No sign-in, persistent cookies or external processes. Release metadata can
+// choose only a numeric asset ID. The archive is verified before extraction.
+private final class GitHubRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(ReleaseClient.allowed(request.url) ? request : nil)
+    }
+}
+
 enum ReleaseClient {
     static let page = URL(string: "https://github.com/Soporif1c/Harbor/releases/latest")!
-    private static let endpoint = "repos/Soporif1c/Harbor/releases/"
-    static func request(_ resource: String, limit: Int) throws -> Data {
-        let candidates = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", NSHomeDirectory() + "/.local/bin/gh"]
-        guard let gh = candidates.first(where: { path in
-            var info = stat()
-            return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG &&
-                (info.st_uid == getuid() || info.st_uid == 0) && info.st_mode & 0o022 == 0 &&
-                FileManager.default.isExecutableFile(atPath: path)
-        }) else {
-            throw UpdateError.unavailable
-        }
-        let proc = Process(), pipe = Pipe()
-        proc.executableURL = URL(fileURLWithPath: gh)
-        proc.currentDirectoryURL = URL(fileURLWithPath: "/")
-        proc.arguments = ["api", "--hostname", "github.com", endpoint + resource]
-        if resource != "latest" { proc.arguments! += ["-H", "Accept: application/octet-stream"] }
-        proc.environment = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "GH_PROMPT_DISABLED": "1",
-                            "GH_NO_UPDATE_NOTIFIER": "1", "GH_NO_EXTENSION_UPDATE_NOTIFIER": "1"]
-        proc.standardInput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        proc.standardOutput = pipe
-        try proc.run()
-        let input = pipe.fileHandleForReading
-        defer {
-            try? input.close()
-            if proc.isRunning { proc.terminate() }
-        }
-        let deadline = ProcessInfo.processInfo.systemUptime + 90
-        var output = Data()
-        var fd = pollfd(fd: input.fileDescriptor, events: Int16(POLLIN), revents: 0)
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            try Task.checkCancellation()
-            let n = poll(&fd, 1, 200)
-            if n < 0 && errno == EINTR { continue }
-            guard n >= 0 else { throw UpdateError.unavailable }
-            if n == 0 { continue }
-            guard let bytes = try input.read(upToCount: 65536), !bytes.isEmpty else {
-                if proc.isRunning { Thread.sleep(forTimeInterval: 0.02); continue }
-                guard proc.terminationStatus == 0 else { throw UpdateError.unavailable }
-                return output
-            }
-            guard output.count + bytes.count <= limit else { throw UpdateError.invalid }
-            output.append(bytes)
-        }
-        throw UpdateError.unavailable
+    private static let endpoint = URL(string: "https://api.github.com/repos/Soporif1c/Harbor/releases/")!
+
+    static func allowed(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        return ["api.github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(host)
     }
 
-    static func fetch(current: ReleaseVersion, publicKey: Data) throws -> VerifiedUpdate? {
-        let release = try JSONDecoder().decode(HarborRelease.self, from: request("latest", limit: 1_048_576))
+    static func request(asset: Int?, limit: Int) async throws -> Data {
+        guard limit > 0, asset.map({ $0 > 0 }) ?? true else { throw UpdateError.invalid }
+        let url = endpoint.appendingPathComponent(asset.map { "assets/\($0)" } ?? "latest")
+        var request = URLRequest(url: url)
+        request.setValue(asset == nil ? "application/vnd.github+json" : "application/octet-stream", forHTTPHeaderField: "Accept")
+        request.setValue("Harbor-macOS", forHTTPHeaderField: "User-Agent")
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCredentialStorage = nil
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForResource = 90
+        let session = URLSession(configuration: config, delegate: GitHubRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              allowed(response.url) else { throw UpdateError.unavailable }
+        guard response.expectedContentLength <= limit else { throw UpdateError.invalid }
+        var result = Data()
+        for try await byte in bytes {
+            guard result.count < limit else { throw UpdateError.invalid }
+            if result.count % 32768 == 0 { try Task.checkCancellation() }
+            result.append(byte)
+        }
+        return result
+    }
+
+    static func fetch(current: ReleaseVersion, publicKey: Data) async throws -> VerifiedUpdate? {
+        let release = try JSONDecoder().decode(HarborRelease.self, from: await request(asset: nil, limit: 1_048_576))
         guard let next = try release.newer(than: current) else { return nil }
-        func download(_ name: String, limit: Int) throws -> Data {
+        func download(_ name: String, limit: Int) async throws -> Data {
             let item = try release.asset(name, limit: limit)
-            let data = try request("assets/\(item.id)", limit: item.size)
+            let data = try await request(asset: item.id, limit: item.size)
             guard data.count == item.size else { throw UpdateError.invalid }
             return data
         }
-        let signature = try download("Harbor-macOS.zip.sig", limit: 64)
-        let archive = try download("Harbor-macOS.zip", limit: 64 * 1024 * 1024)
+        let signature = try await download("Harbor-macOS.zip.sig", limit: 64)
+        let archive = try await download("Harbor-macOS.zip", limit: 64 * 1024 * 1024)
         return try VerifiedUpdate(version: next, archive: archive, signature: signature, publicKey: publicKey)
     }
 }
@@ -243,7 +239,7 @@ enum UpdateQuit {
             let time = lastCheck.formatted(date: .abbreviated, time: .shortened)
             return L("Last checked \(time)", "Последняя проверка \(time)")
         }
-        return L("Private releases require GitHub CLI.", "Для приватных релизов нужен GitHub CLI.")
+        return L("Updates are downloaded from GitHub Releases.", "Обновления загружаются с GitHub Releases.")
     }
 
     func scheduledCheck() {
@@ -260,7 +256,7 @@ enum UpdateQuit {
         attempted = Date()
         let app = Bundle.main.bundleURL
         let work = Task.detached(priority: .utility) {
-            try ReleaseClient.fetch(current: current, publicKey: VerifiedUpdate.readKey(app))
+            try await ReleaseClient.fetch(current: current, publicKey: VerifiedUpdate.readKey(app))
         }
         pending = work
         Task {

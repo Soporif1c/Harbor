@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   mac:
-    if: github.repository == 'Soporif1c/Harbor' && github.event.repository.private && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    if: github.repository == 'Soporif1c/Harbor' && github.actor == github.repository_owner && (github.event_name == 'push' || github.ref == 'refs/heads/main')
     runs-on: macos-26
     timeout-minutes: 9
     steps:
@@ -66,7 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           .build/verify-release
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
+          test "$GITHUB_REPOSITORY" = Soporif1c/Harbor
           (cd dist && shasum -a 256 Harbor.dmg Harbor-macOS.zip Harbor-macOS.zip.sig Harbor-Source.zip > SHA256SUMS.txt && shasum -a 256 -c SHA256SUMS.txt)
           if [[ "$GITHUB_REF_TYPE" == branch ]]; then
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"

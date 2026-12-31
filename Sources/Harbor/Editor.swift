@@ -73,7 +73,8 @@ enum EditorBackup {
         defer { Darwin.close(parent) }
         var st = stat()
         guard fstat(parent, &st) == 0, st.st_uid == getuid(), st.st_mode & 0o077 == 0 else { throw POSIXError(.EACCES) }
-        let suffix = String(file.name.filter { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }.prefix(72))
+        let filtered = String(file.name.filter { $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) }.prefix(72))
+        let suffix = filtered.isEmpty ? "file" : filtered
         let name = "\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(8))-\(suffix).bak"
         let fd = openat(parent, name, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw POSIXError(.EACCES) }
@@ -134,7 +135,12 @@ struct CodeEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: CodeEditor
         var work: DispatchWorkItem?
+        var observer: NSObjectProtocol?
         init(_ parent: CodeEditor) { self.parent = parent }
+        deinit {
+            work?.cancel()
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+        }
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
             parent.text = view.string
@@ -191,16 +197,38 @@ struct CodeEditor: NSViewRepresentable {
         scroll.verticalRulerView = ruler
         scroll.hasVerticalRuler = true
         scroll.rulersVisible = true
+        scroll.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: scroll.contentView,
+            queue: .main
+        ) { [weak ruler] _ in
+            ruler?.needsDisplay = true
+        }
         Coordinator.highlight(view)
         return scroll
     }
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let requested = findRequest != context.coordinator.parent.findRequest
         context.coordinator.parent = self
-        guard requested, let view = scroll.documentView as? NSTextView else { return }
+        guard let view = scroll.documentView as? NSTextView else { return }
+        if view.string != text {
+            view.string = text
+            scroll.verticalRulerView?.needsDisplay = true
+            Coordinator.highlight(view)
+        }
+        guard requested else { return }
         view.window?.makeFirstResponder(view)
         let item = NSMenuItem()
         item.tag = Int(NSFindPanelAction.showFindPanel.rawValue)
         view.performFindPanelAction(item)
+    }
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        coordinator.work?.cancel()
+        coordinator.work = nil
+        if let observer = coordinator.observer {
+            NotificationCenter.default.removeObserver(observer)
+            coordinator.observer = nil
+        }
     }
 }

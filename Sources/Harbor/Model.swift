@@ -765,8 +765,20 @@ enum Panel: Identifiable {
     func remove(_ host: Host) {
         features.colors[host.id] = nil
         features.directories[host.id] = nil
+        if selectedHostID == host.id { selectedHostID = nil }
         library.hosts.removeAll { $0.id == host.id }
         library.recent.removeAll { $0 == host.id }
+    }
+    func replaceLibrary(_ next: Library) {
+        var updated = next
+        updated.collectKeys()
+        library = updated
+        let valid = Set(updated.hosts.map(\.id))
+        features.prune(keeping: valid)
+        if let selectedHostID, !valid.contains(selectedHostID) { self.selectedHostID = nil }
+        query = ""
+        if !updated.keys.contains(quickKey) { quickKey = "" }
+        broadcast = false
     }
     @discardableResult
     func saveSnippet(_ snippet: Snippet) -> Bool {
@@ -930,6 +942,6 @@ enum Panel: Identifiable {
         guard alert.runModal() == .alertSecondButtonReturn else { return }
         readOnly = false
         defaults.removeObject(forKey: "library.v1")
-        library = Library()
+        replaceLibrary(Library())
     }
 }

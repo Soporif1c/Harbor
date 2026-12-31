@@ -82,6 +82,7 @@ final class FileOffer: NSObject, NSFilePromiseProviderDelegate {
         let host = source.host, socket = source.socket
         dest.enqueue("→ " + name) { [origin] worker in
             let client = try SFTP(host: host, socket: socket)
+            worker.gate.attach(client)
             defer { client.stop() }
             try client.start()
             try client.forward(origin, to: worker.client, path: path, progress: worker.progress)

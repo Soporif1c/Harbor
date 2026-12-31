@@ -2,9 +2,29 @@ import SwiftUI
 import Darwin
 
 final class TransferGate {
+    private struct WeakClient { weak var value: SFTP? }
     private let condition = NSCondition()
     private var paused = false
     private var stopped = false
+    private var aborted = false
+    private var clients = [WeakClient]()
+
+    var isCancelled: Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        return stopped
+    }
+
+    func attach(_ client: SFTP) {
+        client.checkpoint = { [weak self] in try self?.check() }
+        condition.lock()
+        clients.removeAll { $0.value == nil || $0.value === client }
+        clients.append(WeakClient(value: client))
+        let abortNow = aborted
+        condition.unlock()
+        if abortNow { client.cancel() }
+    }
+
     func pause(_ value: Bool) {
         condition.lock()
         paused = value
@@ -16,6 +36,16 @@ final class TransferGate {
         stopped = true
         condition.broadcast()
         condition.unlock()
+    }
+    func abortClients() {
+        condition.lock()
+        stopped = true
+        aborted = true
+        let active = clients.compactMap(\.value)
+        clients.removeAll()
+        condition.broadcast()
+        condition.unlock()
+        for client in active { client.cancel() }
     }
     func check() throws {
         condition.lock()
@@ -35,7 +65,7 @@ final class TransferWorker {
         self.client = client
         self.gate = gate
         self.progress = progress
-        client.checkpoint = { try gate.check() }
+        gate.attach(client)
     }
     private func step(_ depth: Int) throws {
         try gate.check()
@@ -107,7 +137,9 @@ final class TransferWorker {
     func download(_ remote: String, to url: URL, replace: Bool = false, directory: Bool = false, depth: Int = 0) throws {
         try step(depth)
         let item = try client.lstat(remote)
-        guard item.folder == directory else { throw POSIXError(.ESTALE) }
+        guard item.folder == directory, item.regular || item.folder else {
+            throw Problem(L("Item changed or unsupported. Refresh the folder.", "Объект изменился или не поддерживается. Обновите папку."))
+        }
         if item.regular {
             try client.download(remote, to: url, expected: item.size, replace: replace, progress: report)
             completed &+= item.size ?? 0
@@ -149,11 +181,20 @@ final class TransferQueue: ObservableObject {
         gate?.pause(paused)
         if !paused { next() }
     }
-    func cancelAll() {
+    func cancelAll(immediate: Bool = false) {
         let pending = waiting
         waiting = []
         paused = false
-        gate?.cancel()
+        if let activeGate = gate {
+            activeGate.cancel()
+            if immediate {
+                activeGate.abortClients()
+            } else {
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.5) {
+                    activeGate.abortClients()
+                }
+            }
+        }
         for job in pending { job.finish(SFTPCancelled()) }
     }
     private func next() {
@@ -168,6 +209,7 @@ final class TransferQueue: ObservableObject {
             do {
                 try token.check()
                 let client = try SFTP(host: job.host, socket: job.socket)
+                token.attach(client)
                 defer { client.stop() }
                 try client.start()
                 var last = 0.0
@@ -178,7 +220,7 @@ final class TransferQueue: ObservableObject {
                     DispatchQueue.main.async { if self.gate === token { self.bytes = count } }
                 }
                 try job.run(worker)
-            } catch { failure = error }
+            } catch { failure = token.isCancelled ? SFTPCancelled() : error }
             let result = failure
             DispatchQueue.main.async {
                 self.gate = nil
@@ -201,7 +243,7 @@ extension FileStore {
             if let error, !(error is SFTPCancelled) { self.problem = title + "\n" + error.localizedDescription }
             if self.transfers.waiting.isEmpty {
                 local?.load()
-                if self.path == original && !self.busy && !(error is SFTPCancelled) { self.load(original) }
+                if (self.path == original || original == ".") && !self.busy && !(error is SFTPCancelled) { self.load(self.path) }
             }
         })
     }

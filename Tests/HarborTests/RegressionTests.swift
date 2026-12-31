@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Harbor
 
@@ -167,5 +168,176 @@ final class IndependentReview: XCTestCase {
         let fifo = dir.appendingPathComponent("id_fifo").path
         XCTAssertEqual(mkfifo(fifo, 0o600), 0)
         XCTAssertNil(Keys.fingerprintInfo(fifo))
+    }
+
+    func testNetworkCounterAwkScriptsHandleHighTrafficAndTunnelColumns() throws {
+        func runAwk(_ script: String, input: String) throws -> String {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/awk")
+            p.arguments = [script]
+            let inPipe = Pipe()
+            let outPipe = Pipe()
+            p.standardInput = inPipe
+            p.standardOutput = outPipe
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            try inPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+            try inPipe.fileHandleForWriting.close()
+            let output = outPipe.fileHandleForReading.readDataToEndOfFile()
+            try outPipe.fileHandleForReading.close()
+            p.waitUntilExit()
+            XCTAssertEqual(p.terminationStatus, 0)
+            return String(decoding: output, as: UTF8.self).clean
+        }
+
+        let linuxInput = """
+        Inter-|   Receive                                                |  Transmit
+         face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
+            lo:98765432 100 0 0 0 0 0 0 98765432 100 0 0 0 0 0 0
+          eth0:  1024  10 0 0 0 0 0 0   2048  20 0 0 0 0 0 0
+          eth1:52428800  50 0 0 0 0 0 0 10485760  60 0 0 0 0 0 0
+        """
+        XCTAssertEqual(try runAwk(ServerTool.linuxNetAwk, input: linuxInput), "NET 52429824 10487808")
+
+        let darwinInput = """
+        Name       Mtu   Network       Address            Ipkts Ierrs     Ibytes    Opkts Oerrs     Obytes  Coll
+        lo0        16384 <Link#1>                         71673     0  291748624    71673     0  291748624     0
+        en0        1500  <Link#14>   02:00:00:00:00:01  2608559     0       1000  1015610     0       2000     0
+        utun5      1500  <Link#27>                       721579     0       3000   488679     0       4000     0
+        """
+        XCTAssertEqual(try runAwk(ServerTool.darwinNetAwk, input: darwinInput), "NET 4000 6000")
+    }
+
+    func testTransferGateAbortsHungSFTPAndForwardsCheckpoint() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("HarborGate-" + UUID().uuidString)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: dir) }
+
+        let client = try SFTP(host: "", socket: "", localTest: dir)
+        defer { client.stop() }
+        try client.start()
+
+        let gate = TransferGate()
+        gate.attach(client)
+        XCTAssertNotNil(client.checkpoint)
+        gate.abortClients()
+        XCTAssertTrue(gate.isCancelled)
+        XCTAssertThrowsError(try client.list(".")) { error in
+            XCTAssertTrue(error is SFTPCancelled)
+        }
+
+        let file = EditingFile(path: "/tmp/конфиг.txt", name: "конфиг", content: "a=1\n")
+        let saved = try EditorBackup.save(file, into: dir)
+        XCTAssertTrue(saved.lastPathComponent.hasSuffix("-file.bak"))
+        XCTAssertEqual(try Data(contentsOf: saved), Data("a=1\n".utf8))
+    }
+
+    @MainActor func testFileStoreDefersFollowDuringEditorAndReplaceLibraryPrunesMetadata() async throws {
+        _ = NSApplication.shared
+        let suite = "Harbor.Prune." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let store = FileStore(host: "harbor.invalid", socket: "")
+        store.loaded = true
+        store.path = "/opt"
+        store.editing = EditingFile(path: "/opt/app.conf", name: "app.conf", content: "x=1")
+        store.follow("/tmp")
+        try await Task.sleep(nanoseconds: 200_000_000)
+        // Follow must not start SFTP or report a connection error while editor is open.
+        XCTAssertFalse(store.busy)
+        XCTAssertNil(store.problem)
+        store.editing = nil
+        for _ in 0..<40 where store.problem == nil && !store.busy {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertNotNil(store.problem)
+
+        let ws = Workspace(defaults: defaults)
+        let kept = Host(address: "kept.invalid", login: "root")
+        let dropped = Host(address: "dropped.invalid", login: "root")
+        ws.features.colors[kept.id] = .green
+        ws.features.colors[dropped.id] = .red
+        ws.features.toggle("/var", host: kept.id)
+        ws.features.toggle("/etc", host: dropped.id)
+        ws.selectedHostID = dropped.id
+
+        var next = Library()
+        next.hosts = [kept]
+        ws.replaceLibrary(next)
+        XCTAssertEqual(ws.features.colors[kept.id], .green)
+        XCTAssertNil(ws.features.colors[dropped.id])
+        XCTAssertEqual(ws.features.directories[kept.id], ["/var"])
+        XCTAssertNil(ws.features.directories[dropped.id])
+        XCTAssertNil(ws.selectedHostID)
+    }
+
+    @MainActor func testCodeEditorExternalSyncAndDismantle() throws {
+        _ = NSApplication.shared
+        var value = "initial"
+        let binding = Binding(get: { value }, set: { value = $0 })
+        let editor = CodeEditor(text: binding, findRequest: 0)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 240),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: editor)
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.layoutSubtreeIfNeeded()
+        func findTextView(_ view: NSView) -> NSTextView? {
+            if let tv = view as? NSTextView { return tv }
+            for sub in view.subviews {
+                if let tv = findTextView(sub) { return tv }
+            }
+            return nil
+        }
+        let textView = try XCTUnwrap(findTextView(host))
+        XCTAssertEqual(textView.string, "initial")
+        value = "updated"
+        host.rootView = CodeEditor(text: Binding(get: { value }, set: { value = $0 }), findRequest: 0)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(textView.string, "updated")
+
+        let coordinator = editor.makeCoordinator()
+        let scroll = try XCTUnwrap(textView.enclosingScrollView)
+        let pending = DispatchWorkItem {}
+        coordinator.work = pending
+        CodeEditor.dismantleNSView(scroll, coordinator: coordinator)
+        XCTAssertTrue(pending.isCancelled)
+        XCTAssertNil(coordinator.work)
+        XCTAssertNil(coordinator.observer)
+    }
+
+    @MainActor func testEditorDraftKeepsBackupChoiceAndCannotReviveCancelledEdit() {
+        let store = FileStore(host: "harbor.invalid", socket: "")
+        var file = EditingFile(path: "/app.conf", name: "app.conf", content: "a=1")
+        store.editing = file
+        file.content = "a=2"
+        file.keepBackup = false
+        store.preserveDraft(file)
+        XCTAssertEqual(store.editing?.content, "a=2")
+        XCTAssertEqual(store.editing?.original, "a=1")
+        XCTAssertEqual(store.editing?.keepBackup, false)
+        store.editing = nil
+        store.preserveDraft(file)
+        XCTAssertNil(store.editing)
+        store.editing = EditingFile(path: "/app.conf", name: "app.conf", content: "a=3")
+        store.preserveDraft(file)
+        XCTAssertEqual(store.editing?.content, "a=3")
+    }
+
+    @MainActor func testPreviewHoldsOnlyLastPendingPath() async throws {
+        let store = FileStore(host: "harbor.invalid", socket: "")
+        store.loaded = true
+        store.path = "/opt"
+        store.preview = try FilePreview(name: "app.conf", data: Data("x=1".utf8))
+        store.follow("/tmp")
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertNil(store.problem)
+        store.follow("/opt")
+        store.preview = nil
+        try await Task.sleep(nanoseconds: 250_000_000)
+        XCTAssertNil(store.problem)
+        XCTAssertEqual(store.path, "/opt")
     }
 }

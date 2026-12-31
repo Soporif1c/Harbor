@@ -8,8 +8,12 @@ extension Workspace {
         authenticating = false
         authMessage = ""
         guard !locked else { return }
-        if let modal = NSApp.modalWindow as? NSSavePanel {
-            modal.cancel(nil)
+        if let modal = NSApp.modalWindow {
+            if let savePanel = modal as? NSSavePanel {
+                savePanel.cancel(nil)
+            } else {
+                NSApp.abortModal()
+            }
         }
         broadcast = false
         tabs.forEach { $0.cancelRetry() }

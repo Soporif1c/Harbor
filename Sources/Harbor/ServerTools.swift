@@ -29,18 +29,21 @@ enum ServerTool: String, Identifiable, CaseIterable {
         }
     }
 
+    static let linuxNetAwk = #"NR>2 {sub(/:/," "); if($1!="lo"){i+=$2;o+=$10}} END {printf "NET %.0f %.0f\n",i,o}"#
+    static let darwinNetAwk = #"$3 ~ /Link/ && $1 !~ /^lo/ && NF>=10 {i+=$(NF-4);o+=$(NF-1)} END {printf "NET %.0f %.0f\n",i,o}"#
+
     var script: String {
         switch self {
         case .charts:
-            return ServerStats.script + #"""
+            return ServerStats.script + """
             if [ -r /proc/net/dev ]; then
-              awk 'NR>2 && $1!="lo:" {i+=$2;o+=$10} END {printf "NET %.0f %.0f\n",i,o}' /proc/net/dev
+              awk '\(Self.linuxNetAwk)' /proc/net/dev
               ps -eo pid,pcpu,pmem,comm --sort=-pcpu | head -21
             else
-              netstat -ibn | awk '$3 ~ /Link/ && $1 !~ /^lo/ {i+=$7;o+=$10} END {printf "NET %.0f %.0f\n",i,o}'
+              netstat -ibn | awk '\(Self.darwinNetAwk)'
               ps -A -o pid,pcpu,pmem,comm -r | head -21
             fi
-            """# + "\n"
+            """ + "\n"
         case .docker:
             return "docker ps -a --no-trunc --format '{{.ID}} {{.Names}} {{.State}}' 2>&1 && echo HARBOR_OK\n"
         case .services:
@@ -140,7 +143,8 @@ struct Inspector: View {
     @State private var history: [SamplePoint] = []
     @State private var rows: [ServiceRecord] = []
     @State private var problem: String?
-    @State private var loading = false
+    @State private var loadingID: UUID?
+    private var loading: Bool { loadingID != nil }
     @State private var filter = ""
     @State private var refresh = UUID()
     @State private var logs: ServiceRecord?
@@ -218,7 +222,8 @@ struct Inspector: View {
             guard active, phase != .background, let host = tab.host else { return }
             let socket = tab.socket
             repeat {
-                loading = true
+                let request = UUID()
+                loadingID = request
                 do {
                     let query = try logs.map { try tool.command(for: $0.id, operation: nil, root: false) } ?? tool.script
                     let worker = Task.detached(priority: .utility) {
@@ -234,11 +239,14 @@ struct Inspector: View {
                             .map { RemoteItem.display(String($0)) }.joined(separator: "\n")
                     } else { rows = try tool.list(raw) }
                 } catch {
-                    if Task.isCancelled { return }
+                    if Task.isCancelled {
+                        if loadingID == request { loadingID = nil }
+                        return
+                    }
                     problem = error.localizedDescription
                     rows = []
                 }
-                loading = false
+                if loadingID == request { loadingID = nil }
                 if tool != .charts || problem != nil { break }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             } while !Task.isCancelled

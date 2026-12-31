@@ -73,6 +73,10 @@ struct Features: Codable {
         else { values.insert(directory, at: 0) }
         directories[host] = Array(values.prefix(64))
     }
+    mutating func prune(keeping validHosts: Set<UUID>) {
+        directories = directories.filter { validHosts.contains($0.key) }
+        colors = colors.filter { validHosts.contains($0.key) }
+    }
 }
 
 struct FeatureSettings: View {
