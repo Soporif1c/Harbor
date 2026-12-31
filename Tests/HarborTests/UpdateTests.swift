@@ -6,6 +6,17 @@ final class UpdateTests: XCTestCase {
     let old = ReleaseVersion("0.1.0")!
     let next = ReleaseVersion("0.1.1")!
 
+    func testQuitIsDeferredUntilDismissalAndConsumedOnce() {
+        var request = UpdateQuit.idle
+        XCTAssertFalse(request.didDismiss(), "Closing ordinary settings must never quit")
+        request.request()
+        request.request()
+        XCTAssertEqual(request, .dismissingSettings)
+        XCTAssertTrue(request.didDismiss())
+        XCTAssertEqual(request, .terminating)
+        XCTAssertFalse(request.didDismiss())
+    }
+
     func testVersionAndReleasePolicy() throws {
         for bad in ["v0.1.1", "1.1", "1.0.0-beta", "01.0.0", "1.-1.2", "1..0", "1.0.0\n", "1.0.0/"] {
             XCTAssertNil(ReleaseVersion(bad))
@@ -54,7 +65,7 @@ final class UpdateTests: XCTestCase {
     // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
     // folder. The optional GitHub check uses the published detached signature.
     func testPackagedUpgrade() throws {
-        let old = ReleaseVersion("0.1.1")!
+        let old = ReleaseVersion("0.1.2")!
         guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
             throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
         }

@@ -88,6 +88,7 @@ import SwiftUI
         alert.addButton(withTitle: L("Close", "Закрыть"))
         guard alert.runModal() == .alertSecondButtonReturn else {
             if NSApp.windows.allSatisfy({ !$0.isVisible }) { NSApp.windows.first(where: { $0.title == "Harbor" })?.makeKeyAndOrderFront(nil) }
+            Updates.shared.cancelQuit()
             return .terminateCancel
         }
         ws.tabs.forEach { $0.stop() }
@@ -114,7 +115,7 @@ struct Root: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.background(scheme == .dark ? Color.base : Color(0xf6f7fa))
             .ignoresSafeArea(.container, edges: .top).frame(minWidth: 940, minHeight: 636)
-            .sheet(item: $ws.panel) { panel in
+            .sheet(item: $ws.panel, onDismiss: { Updates.shared.panelDidDismiss() }) { panel in
                 switch panel {
                 case .folder(let old, let parent): FolderEditor(old: old, parent: parent)
                 case .host(let h): HostEditor(h: h)

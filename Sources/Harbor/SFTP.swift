@@ -656,8 +656,17 @@ struct EditingFile: Identifiable {
 }
 
 final class FileStore: ObservableObject {
-    @Published var path = "."
-    @Published var items = [RemoteItem]()
+    @Published var selectedName: String?
+    @Published var path = "." {
+        didSet { if !path.utf8.elementsEqual(oldValue.utf8) { selectedName = nil } }
+    }
+    @Published var items = [RemoteItem]() {
+        didSet {
+            if let selectedName, !items.contains(where: { $0.name.utf8.elementsEqual(selectedName.utf8) }) {
+                self.selectedName = nil
+            }
+        }
+    }
     @Published var busy = false {
         didSet {
             if !busy && pendingPath != nil { scheduleFollow() }
@@ -1023,6 +1032,47 @@ final class FileStore: ObservableObject {
     }
 }
 
+struct RemoteFileRow: View {
+    let item: RemoteItem
+    @Binding var selection: String?
+    let activate: () -> Void
+
+    private var label: some View {
+        HStack(spacing: 6) {
+            Image(systemName: item.folder ? "folder.fill" : item.symlink ? "arrowshape.turn.up.right" : "doc")
+                .foregroundStyle(item.folder ? Color.accent : item.symlink ? Color.orange : .secondary)
+                .frame(width: 16)
+            Text(item.displayName).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 4)
+            if item.regular {
+                Text(item.formattedSize).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            } else if item.symlink {
+                Text(L("link", "ссылка")).font(.caption2).foregroundStyle(.secondary)
+            }
+        }.padding(.vertical, 4).padding(.horizontal, 4).contentShape(Rectangle())
+    }
+
+    var body: some View {
+        let selected = selection == item.id
+        Group {
+            if item.folder {
+                Button(action: activate) { label }.buttonStyle(.plain)
+            } else {
+                label
+                    .background(selected ? Color.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                    .onTapGesture { selection = item.id }
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { activate() })
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityAction { selection = item.id }
+                    .accessibilityAction(named: Text(item.symlink ? L("Open", "Открыть") : L("Download", "Скачать"))) { activate() }
+                    .disabled(!item.regular && !item.symlink)
+            }
+        }
+        .help("\(item.displayName)  ·  \(item.permissionsText) (\(item.octalMode))")
+    }
+}
+
 struct FilePane: View {
     @ObservedObject var store: FileStore
     @Binding var followTerminal: Bool
@@ -1048,8 +1098,16 @@ struct FilePane: View {
         }
     }
 
+    private func activate(_ item: RemoteItem, in directory: String) {
+        guard store.stillIn(directory), store.items.contains(item) else { return }
+        if item.regular, let local { store.sendToMac(item, folder: local) }
+        else { store.openItem(item) }
+    }
+
     var body: some View {
         let directory = store.path
+        let visible = visibleItems
+        let selected = visible.first { $0.id == store.selectedName && $0.regular }
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 IconButton(icon: "arrow.up", hint: L("Up One Level", "На уровень выше")) { store.load(store.child("..")) }
@@ -1080,34 +1138,14 @@ struct FilePane: View {
             Divider()
             ScrollView {
                 LazyVStack(spacing: 2) {
-                    if visibleItems.isEmpty && !store.busy {
+                    if visible.isEmpty && !store.busy {
                         Text(store.items.isEmpty ? L("Empty folder", "Папка пуста") : L("No results", "Ничего не найдено"))
                             .font(.caption).foregroundStyle(.secondary).padding(.vertical, 16)
                     }
-                    ForEach(visibleItems) { item in
-                        Button {
-                            if item.regular, let local { store.sendToMac(item, folder: local) }
-                            else { store.openItem(item) }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if item.regular && local != nil {
-                                    Image(systemName: "arrow.left.circle").foregroundStyle(Color.accent)
-                                }
-                                Image(systemName: item.folder ? "folder.fill" : item.symlink ? "arrowshape.turn.up.right" : "doc")
-                                    .foregroundStyle(item.folder ? Color.accent : item.symlink ? Color.orange : .secondary)
-                                    .frame(width: 16)
-                                Text(item.displayName).lineLimit(1).truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                if item.regular {
-                                    Text(item.formattedSize).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                                } else if item.symlink {
-                                    Text(L("link", "ссылка")).font(.caption2).foregroundStyle(.secondary)
-                                }
-                            }.padding(.vertical, 4).padding(.horizontal, 4).contentShape(Rectangle())
+                    ForEach(visible) { item in
+                        RemoteFileRow(item: item, selection: $store.selectedName) {
+                            activate(item, in: directory)
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!item.folder && !item.regular && !item.symlink)
-                        .help("\(item.displayName)  ·  \(item.permissionsText) (\(item.octalMode))")
                         .contextMenu {
                             if item.folder || item.symlink {
                                 Button(L("Open", "Открыть")) { store.openItem(item) }
@@ -1149,8 +1187,15 @@ struct FilePane: View {
             HStack {
                 Button(L("Upload", "Отправить"), systemImage: "arrow.up.doc") { store.upload() }
                 Spacer()
-                if store.busy { ProgressView().controlSize(.small) }
-                Text(store.status).font(.caption).lineLimit(1)
+                if let selected, !store.busy {
+                    Button(local == nil ? L("Download…", "Скачать…") : L("To Mac", "На Mac"),
+                           systemImage: local == nil ? "arrow.down.doc" : "arrow.left") {
+                        activate(selected, in: directory)
+                    }.disabled(local?.loading == true)
+                } else {
+                    if store.busy { ProgressView().controlSize(.small) }
+                    Text(store.status).font(.caption).lineLimit(1)
+                }
             }
         }
         .disabled(store.busy)

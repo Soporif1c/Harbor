@@ -3,7 +3,7 @@
 <p align="center"><strong>SSH, SFTP and a local terminal for macOS</strong><br>
 Keep a shell open, watch server metrics and edit remote files in the same window.</p>
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
-<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.2"><b>Download 0.1.2</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
+<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.3"><b>Download 0.1.3</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
 
 ![Harbor showing an SSH terminal, live server metrics and the SFTP browser](Docs/Media/workspace.png)
 
@@ -34,11 +34,11 @@ Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments
 
 **Apple Silicon · macOS 14 or later · English and Russian**
 
-1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.2). Compare its SHA-256 digest with `SHA256SUMS.txt`.
+1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.3). Compare its SHA-256 digest with `SHA256SUMS.txt`.
 2. Open the disk image and drag **Harbor.app** to Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block its first launch.
 3. Open **Settings → Language** with **⌘,**. Harbor follows macOS by default, using Russian for a Russian primary language and English otherwise. You can override it at any time.
 
-**Updates** · Only 0.1.0 needs a manual upgrade. From 0.1.1, choose **Harbor → Check for Updates**. With [GitHub CLI](https://cli.github.com/) signed in to the private repository, Harbor checks daily, verifies the release signature and updates on quit. [Setup and troubleshooting](Docs/Guide.md#updates).
+**Updates** · Only 0.1.0 needs a manual upgrade. In 0.1.1 and 0.1.2, enable **Update on quit**, check for updates, wait for the download, click **Done** and press ⌘Q. With [GitHub CLI](https://cli.github.com/) signed in to the private repository, Harbor checks daily, verifies the release signature and updates on quit. [Setup and troubleshooting](Docs/Guide.md#updates).
 
 Before accepting a new host, verify its fingerprint with the server administrator. Profiles store key paths. Private key files and Keychain entries stay on your Mac. JSON exports are unencrypted and include full snippet text. [Read about backups and keys](Docs/Guide.md#backups-and-local-data).
 

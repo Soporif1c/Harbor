@@ -122,6 +122,45 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(tab.view.frame.size, new.bounds.size)
     }
 
+    @MainActor func testFileClickSelectsAndOnlyDoubleClickTransfers() async throws {
+        _ = NSApplication.shared
+        let store = FileStore(host: "harbor.invalid", socket: "")
+        let item = RemoteItem(name: "report.log", size: 12, mode: 0o100600)
+        store.items = [item]
+        let selection = Binding(get: { store.selectedName }, set: { store.selectedName = $0 })
+        var transfers = 0
+        let window = NSWindow(contentRect: NSRect(x: -2000, y: -2000, width: 290, height: 32),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        let row = NSHostingView(rootView: RemoteFileRow(item: item, selection: selection) { transfers += 1 })
+        window.contentView = row
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        func click(_ count: Int) throws {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 70, y: row.bounds.midY),
+                                               modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                               windowNumber: window.windowNumber, context: nil,
+                                               eventNumber: count, clickCount: count, pressure: 1)
+                window.sendEvent(try XCTUnwrap(event))
+            }
+        }
+        try click(1)
+        try await Task.sleep(nanoseconds: UInt64((NSEvent.doubleClickInterval + 0.2) * 1_000_000_000))
+        XCTAssertEqual(store.selectedName, item.name)
+        XCTAssertEqual(transfers, 0)
+        try click(1)
+        try await Task.sleep(nanoseconds: 70_000_000)
+        try click(2)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(transfers, 1)
+        store.path = "/opt"
+        XCTAssertNil(store.selectedName)
+        store.selectedName = item.name
+        store.items = []
+        XCTAssertNil(store.selectedName)
+    }
+
     @MainActor func testStaleFileActionIsBlocked() {
         let store = FileStore(host: "harbor.invalid", socket: "")
         store.path = "/opt"

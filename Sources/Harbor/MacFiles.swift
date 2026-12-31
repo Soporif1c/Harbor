@@ -160,7 +160,7 @@ struct TransferView: View {
                 HStack {
                     Label(tab.title, systemImage: "server.rack").fontWeight(.semibold).lineLimit(1)
                     Spacer()
-                    Text(L("←  Download", "←  На Mac")).font(.caption).foregroundStyle(.secondary)
+                    Text(L("Double-click to download", "Двойной щелчок для скачивания")).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }.padding(.horizontal, 14).frame(height: 40)
                 Divider()
                 FilePane(store: store, followTerminal: $tab.followTerminal, local: tab.localFiles) { path in

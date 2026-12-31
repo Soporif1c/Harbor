@@ -196,6 +196,22 @@ struct VerifiedUpdate {
     }
 }
 
+// AppKit ignores a quit request while the SwiftUI settings sheet is open.
+// Keep the request until the sheet has closed, then consume it exactly once.
+enum UpdateQuit {
+    case idle, dismissingSettings, terminating
+
+    mutating func request() {
+        if self == .idle { self = .dismissingSettings }
+    }
+
+    mutating func didDismiss() -> Bool {
+        guard self == .dismissingSettings else { return false }
+        self = .terminating
+        return true
+    }
+}
+
 @MainActor final class Updates: ObservableObject {
     static let shared = Updates()
     static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
@@ -212,7 +228,7 @@ struct VerifiedUpdate {
     }
     private var pending: Task<VerifiedUpdate?, Error>?
     private var attempted: Date?
-    private var explicitInstall = false
+    private var quit = UpdateQuit.idle
     var summary: String {
         if busy { return L("Checking GitHub…", "Проверка GitHub…") }
         if let ready {
@@ -263,14 +279,26 @@ struct VerifiedUpdate {
         }
     }
 
-    func quitAndInstall() {
-        explicitInstall = true
-        NSApp.terminate(nil)
-        explicitInstall = false // A session close prompt was canceled.
+    func quitAndInstall(dismiss: DismissAction) {
+        guard ready != nil else { return }
+        quit.request()
+        dismiss()
+    }
+
+    func panelDidDismiss() {
+        guard quit.didDismiss() else { return }
+        DispatchQueue.main.async {
+            guard self.quit == .terminating else { return }
+            NSApp.terminate(nil)
+        }
+    }
+
+    func cancelQuit() {
+        quit = .idle
     }
 
     func installOnQuit() {
-        guard automatic || explicitInstall else { return }
+        guard automatic || quit == .terminating else { return }
         let app = Bundle.main.bundleURL
         guard let ready, let current = ReleaseVersion(Self.version), VerifiedUpdate.installed(app) else { return }
         do { try ready.replace(app, current: current) }
@@ -285,6 +313,7 @@ struct VerifiedUpdate {
 }
 
 struct UpdateControls: View {
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var updates = Updates.shared
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -293,7 +322,7 @@ struct UpdateControls: View {
                 Spacer()
                 if updates.busy { ProgressView().controlSize(.small) }
                 if updates.ready != nil {
-                    Button(L("Quit and Install", "Выйти и установить")) { updates.quitAndInstall() }
+                    Button(L("Quit and Install", "Выйти и установить")) { updates.quitAndInstall(dismiss: dismiss) }
                 } else {
                     Button(L("Check Now", "Проверить сейчас")) { updates.check() }.disabled(updates.busy)
                 }

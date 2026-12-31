@@ -36,6 +36,8 @@ After sign-in, type `cd /opt` to see the path in the status bar and the files on
 
 Use the sidebar icon to hide or restore files in this tab. The browser hides temporarily in split mode. **Settings** (⌘,) has independent switches for **Show remote files on the right** and **Follow the terminal directory**.
 
+Click a remote file once to select it. Double-click or choose **Download…** in the sidebar to save it. In dual-pane mode, double-click or choose **To Mac** to copy it to the folder on the left. Folders still open with one click.
+
 For transfers, select **SFTP**. The dual-pane view shows your Mac on the left and the server on the right. **Show Terminal** keeps the remote browser next to the shell. Use the context menu to rename, edit text, change permissions or copy a path. You can also drag files from Finder.
 
 SFTP v3 requires a second channel over the existing SSH connection. Uploads require verified private file permissions. Overwriting relies on `posix-rename@openssh.com`. If unavailable, use a different name. Downloads require a reported file size. Transfers run one file at a time, with a 30-second idle timeout and no resume support. The text editor accepts UTF-8 files up to 1 MB.
@@ -80,6 +82,8 @@ zsh Tests/Integration/local-ssh.sh -c release
 The terminal is based on [SwiftTerm 1.21.0](https://github.com/migueldeicaza/SwiftTerm/tree/v1.21.0) under the [MIT license](../Resources/SwiftTerm-LICENSE.txt). Local changes include OSC 52 clipboard restrictions, paste snapshots, process cleanup and file descriptor isolation. Harbor does not include RDP, VNC, an X server, PPK conversion or cloud sync.
 
 ## Updates
+
+**Upgrading from 0.1.1 or 0.1.2?** Enable **Update on quit** and wait for the update to be ready. Click **Done**, press ⌘Q and reopen Harbor. In these releases, **Quit and Install** may have no effect while Settings is open.
 
 Install the DMG manually once when moving from 0.1.0. For automatic updates keep Harbor.app in a writable /Applications or ~/Applications folder. The private repository requires GitHub CLI in /opt/homebrew/bin, /usr/local/bin or ~/.local/bin. Run `gh auth login --hostname github.com` if needed. Harbor invokes gh for the latest stable release and two assets. Profile data and SSH keys are never sent. No access token is bundled.
 
