@@ -135,10 +135,16 @@ final class WorkspaceTests: XCTestCase {
         window.contentView = row
         window.orderFrontRegardless()
         defer { window.orderOut(nil); window.contentView = nil }
-        try await Task.sleep(nanoseconds: 200_000_000)
+        row.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try await waitUntil { window.isVisible && row.window === window && !row.bounds.isEmpty }
+        try await Task.sleep(nanoseconds: 350_000_000)
         func click(_ count: Int) throws {
+            let center = NSPoint(x: row.bounds.midX, y: row.bounds.midY)
+            XCTAssertNotNil(row.hitTest(center))
+            let point = row.convert(center, to: nil)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 70, y: row.bounds.midY),
+                let event = NSEvent.mouseEvent(with: type, location: point,
                                                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                windowNumber: window.windowNumber, context: nil,
                                                eventNumber: count, clickCount: count, pressure: 1)

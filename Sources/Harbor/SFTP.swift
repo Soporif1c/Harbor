@@ -1132,9 +1132,7 @@ final class FileStore: ObservableObject {
 struct RemoteFileRow: View {
     let item: RemoteItem
     @Binding var selection: String?
-    var preview: (() -> Void)? = nil
     let activate: () -> Void
-    @FocusState private var focused: Bool
 
     private var label: some View {
         HStack(spacing: 6) {
@@ -1159,16 +1157,8 @@ struct RemoteFileRow: View {
             } else {
                 label
                     .background(selected ? Color.accent.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                    .onTapGesture { selection = item.id; focused = true }
+                    .onTapGesture { selection = item.id }
                     .simultaneousGesture(TapGesture(count: 2).onEnded { activate() })
-                    .focusable()
-                    .focused($focused)
-                    .focusEffectDisabled()
-                    .onKeyPress(.space) {
-                        guard selected, let preview else { return .ignored }
-                        preview()
-                        return .handled
-                    }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityAction { selection = item.id }
@@ -1188,6 +1178,7 @@ struct FilePane: View {
     var onInsertPath: (String) -> Void = { _ in }
     @State private var hidden = false
     @State private var filter = ""
+    @FocusState private var listFocused: Bool
     @State private var choosing = false
     @State private var marked = Set<String>()
     private var queued: Bool { ws.features.enabled(.transfers) }
@@ -1225,9 +1216,10 @@ struct FilePane: View {
                 Button { mark(item) } label: { Image(systemName: marked.contains(item.id) ? "checkmark.circle.fill" : "circle") }
                     .buttonStyle(.plain)
             }
-            RemoteFileRow(item: item, selection: $store.selectedName, preview: ws.features.enabled(.preview) && item.regular ? {
-                store.previewItem(item)
-            } : nil) { activate(item, in: directory) }
+            RemoteFileRow(item: item, selection: Binding(get: { store.selectedName }, set: {
+                store.selectedName = $0
+                listFocused = true
+            })) { activate(item, in: directory) }
             if ws.features.enabled(.drag), item.regular {
                 DragGrip(store: store, item: item).frame(width: 19, height: 22)
                     .help(L("Drag to Finder, Mac pane or another SSH tab", "Перетащите в Finder, на Mac или другую вкладку SSH"))
@@ -1319,6 +1311,15 @@ struct FilePane: View {
                     ForEach(visible) { item in
                         fileRow(item, in: directory)
                     }
+                }
+                // Keep keyboard focus on the list, independent of lazy row reuse.
+                .focusable()
+                .focused($listFocused)
+                .focusEffectDisabled()
+                .onKeyPress(.space) {
+                    guard ws.features.enabled(.preview), let selected, !ws.locked, !store.busy else { return .ignored }
+                    store.previewItem(selected)
+                    return .handled
                 }
             }
             .overlay {
