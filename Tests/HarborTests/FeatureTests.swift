@@ -183,7 +183,7 @@ final class FeatureTests: XCTestCase {
         store.items = [.init(name: "test.ini", size: 12, mode: 0o100600)]
         let file = EditingFile(path: "/sample.txt", name: "sample.txt", content: "server {\n  listen 80;\n}\n")
         XCTAssertEqual(SupportPage.destination.absoluteString, "https://www.donationalerts.com/r/taptishka")
-        let views = [AnyView(SupportPage()), AnyView(FeatureSettings()), AnyView(RemoteEditorSheet(store: store, file: file, enhanced: true)),
+        let views = [AnyView(SupportPage()), AnyView(FeatureSettings()), AnyView(RemoteEditorSheet(store: store, draft: EditorDraft(file), enhanced: true)),
                      AnyView(FilePane(store: store, followTerminal: .constant(true)))]
         for view in views {
             let host = NSHostingView(rootView: view.environmentObject(ws))

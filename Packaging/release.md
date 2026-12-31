@@ -10,6 +10,8 @@
 
 **Moving from 0.1.x?** Use the DMG if your old updater needs GitHub CLI. With a configured 0.1.4 updater, choose **Harbor → Check for Updates**, select **Quit and Install** and reopen Harbor.
 
+Developed with help from OpenAI Codex and Google Gemini.
+
 [User guide](https://github.com/Soporif1c/Harbor/blob/v0.2.0/Docs/Guide.md) · [Personal use license](https://github.com/Soporif1c/Harbor/blob/v0.2.0/LICENSE)
 
 ## Harbor 0.2.0 · Первый публичный выпуск
@@ -23,6 +25,8 @@
 - При восстановлении профилей удаляются метки и избранные папки отсутствующих серверов.
 
 **Переход с 0.1.x** · Если старому обновлятору нужен GitHub CLI, используйте DMG. В настроенной 0.1.4 выберите **Harbor → Проверить обновления**, нажмите **Выйти и установить** и снова откройте Harbor.
+
+Harbor создан с помощью OpenAI Codex и Google Gemini.
 
 [Руководство](https://github.com/Soporif1c/Harbor/blob/v0.2.0/Docs/Guide.ru.md) · [Лицензия для личного использования](https://github.com/Soporif1c/Harbor/blob/v0.2.0/LICENSE)
 

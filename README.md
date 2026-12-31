@@ -75,6 +75,10 @@ If Harbor makes your work easier, you can thank the developer with a voluntary d
 
 [![Donate via DonationAlerts](Docs/Media/support.svg)](https://www.donationalerts.com/r/taptishka)
 
+## Development
+
+Harbor was built with help from OpenAI Codex and Google Gemini. Both tools contributed to implementation, code review and bug fixes.
+
 ## License
 
 © 2026 Soporif1c · [Original Harbor repository](https://github.com/Soporif1c/Harbor)

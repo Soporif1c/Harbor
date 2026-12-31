@@ -242,13 +242,13 @@ final class IndependentReview: XCTestCase {
         let store = FileStore(host: "harbor.invalid", socket: "")
         store.loaded = true
         store.path = "/opt"
-        store.editing = EditingFile(path: "/opt/app.conf", name: "app.conf", content: "x=1")
+        store.draft = EditorDraft(EditingFile(path: "/opt/app.conf", name: "app.conf", content: "x=1"))
         store.follow("/tmp")
         try await Task.sleep(nanoseconds: 200_000_000)
         // Follow must not start SFTP or report a connection error while editor is open.
         XCTAssertFalse(store.busy)
         XCTAssertNil(store.problem)
-        store.editing = nil
+        store.draft = nil
         for _ in 0..<40 where store.problem == nil && !store.busy {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
@@ -310,20 +310,21 @@ final class IndependentReview: XCTestCase {
 
     @MainActor func testEditorDraftKeepsBackupChoiceAndCannotReviveCancelledEdit() {
         let store = FileStore(host: "harbor.invalid", socket: "")
-        var file = EditingFile(path: "/app.conf", name: "app.conf", content: "a=1")
-        store.editing = file
-        file.content = "a=2"
-        file.keepBackup = false
-        store.preserveDraft(file)
-        XCTAssertEqual(store.editing?.content, "a=2")
-        XCTAssertEqual(store.editing?.original, "a=1")
-        XCTAssertEqual(store.editing?.keepBackup, false)
-        store.editing = nil
-        store.preserveDraft(file)
-        XCTAssertNil(store.editing)
-        store.editing = EditingFile(path: "/app.conf", name: "app.conf", content: "a=3")
-        store.preserveDraft(file)
-        XCTAssertEqual(store.editing?.content, "a=3")
+        let draft = EditorDraft(EditingFile(path: "/app.conf", name: "app.conf", content: "a=1"))
+        store.draft = draft
+        let sheet = RemoteEditorSheet(store: store, draft: draft, enhanced: true)
+        sheet.draft.file.content = "a=2"
+        sheet.draft.file.keepBackup = false
+        XCTAssertEqual(store.draft?.file.content, "a=2")
+        XCTAssertEqual(store.draft?.file.original, "a=1")
+        XCTAssertEqual(store.draft?.file.keepBackup, false)
+        store.draft = nil
+        sheet.draft.file.content = "late change"
+        XCTAssertNil(store.draft)
+        store.draft = EditorDraft(EditingFile(path: "/app.conf", name: "app.conf", content: "a=3"))
+        store.saveText(sheet.draft.file)
+        XCTAssertNil(store.problem)
+        XCTAssertEqual(store.draft?.file.content, "a=3")
     }
 
     @MainActor func testPreviewHoldsOnlyLastPendingPath() async throws {

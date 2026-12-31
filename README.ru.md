@@ -75,6 +75,10 @@ Harbor использует системный OpenSSH и включённые �
 
 [![Поддержать через DonationAlerts](Docs/Media/support.svg)](https://www.donationalerts.com/r/taptishka)
 
+## Разработка
+
+Harbor создан при участии OpenAI Codex и Google Gemini. Оба инструмента использовались для написания кода, его проверки и исправления ошибок.
+
 ## Лицензия
 
 © 2026 Soporif1c · [Оригинал Harbor](https://github.com/Soporif1c/Harbor)

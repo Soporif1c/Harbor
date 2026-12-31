@@ -721,6 +721,14 @@ struct EditingFile: Identifiable {
     }
 }
 
+// Own the mutable document independently of the sheet. SwiftUI can remove
+// the entire workspace on lock without calling the sheet's onDisappear.
+final class EditorDraft: ObservableObject, Identifiable {
+    @Published var file: EditingFile
+    var id: UUID { file.id }
+    init(_ file: EditingFile) { self.file = file }
+}
+
 final class FileStore: ObservableObject {
     var profileID: UUID?
     @Published var selectedName: String?
@@ -750,9 +758,9 @@ final class FileStore: ObservableObject {
     private func scheduleFollow() {
         followWork?.cancel()
         followWork = nil
-        guard pendingPath != nil, !busy, editing == nil, preview == nil else { return }
+        guard pendingPath != nil, !busy, draft == nil, preview == nil else { return }
         let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.busy, self.editing == nil, self.preview == nil, let directory = self.pendingPath else { return }
+            guard let self, !self.busy, self.draft == nil, self.preview == nil, let directory = self.pendingPath else { return }
             self.pendingPath = nil
             if !self.loaded || self.path != directory { self.load(directory) }
         }
@@ -763,8 +771,8 @@ final class FileStore: ObservableObject {
     @Published var status = ""
     @Published var progressFraction: Double?
     @Published var problem: String?
-    @Published var editing: EditingFile? {
-        didSet { if editing == nil && pendingPath != nil { scheduleFollow() } }
+    @Published var draft: EditorDraft? {
+        didSet { if draft == nil && pendingPath != nil { scheduleFollow() } }
     }
     @Published var preview: FilePreview? {
         didSet { if preview == nil && pendingPath != nil { scheduleFollow() } }
@@ -1076,7 +1084,7 @@ final class FileStore: ObservableObject {
                     DispatchQueue.main.async {
                         self.busy = false
                         self.status = ""
-                        self.editing = EditingFile(path: target, name: item.displayName, content: text)
+                        self.draft = EditorDraft(EditingFile(path: target, name: item.displayName, content: text))
                     }
                 } catch is SFTPCancelled {
                     DispatchQueue.main.async { self.busy = false; self.status = "" }
@@ -1091,18 +1099,12 @@ final class FileStore: ObservableObject {
         }
     }
 
-    func preserveDraft(_ file: EditingFile) {
-        // A dismissed or replaced editor must never be brought back by an old sheet.
-        guard editing?.id == file.id else { return }
-        editing = file
-    }
-
     func saveText(_ file: EditingFile, backup: Bool = false) {
-        guard !busy else { return }
+        guard !busy, draft?.id == file.id else { return }
         guard file.content.utf8.count <= 1_048_576 else { problem = L("The editor limit is 1 MB.", "Лимит редактора — 1 МБ."); return }
         load(path) { client, _ in
             try client.saveEdit(file, backup: backup)
-            DispatchQueue.main.async { self.editing = nil }
+            DispatchQueue.main.async { if self.draft?.id == file.id { self.draft = nil } }
         }
     }
 
@@ -1399,7 +1401,7 @@ struct FilePane: View {
             marked = []
             pathDraft = RemoteItem.display(value)
         }
-        .alert("SFTP", isPresented: Binding(get: { store.editing == nil && store.problem != nil }, set: { _ in store.problem = nil })) {} message: {
+        .alert("SFTP", isPresented: Binding(get: { store.draft == nil && store.problem != nil }, set: { _ in store.problem = nil })) {} message: {
             Text(store.problem ?? "")
         }
         .alert(L("New Folder", "Новая папка"), isPresented: $showNewFolder) {
@@ -1426,8 +1428,8 @@ struct FilePane: View {
             Text(item.folder ? L("This will delete the empty folder “\(item.displayName)”.", "Пустая папка «\(item.displayName)» будет удалена.") : L("This will permanently delete “\(item.displayName)”.", "Файл «\(item.displayName)» будет удалён без возможности восстановления."))
         }
         .sheet(item: $store.preview) { preview in PreviewSheet(preview: preview) }
-        .sheet(item: $store.editing) { file in
-            RemoteEditorSheet(store: store, file: file, enhanced: ws.features.enabled(.editor))
+        .sheet(item: $store.draft) { draft in
+            RemoteEditorSheet(store: store, draft: draft, enhanced: ws.features.enabled(.editor))
         }
     }
 }
@@ -1435,7 +1437,8 @@ struct FilePane: View {
 struct RemoteEditorSheet: View {
     @ObservedObject var store: FileStore
     @Environment(\.dismiss) var dismiss
-    @State var file: EditingFile
+    @ObservedObject var draft: EditorDraft
+    private var file: EditingFile { draft.file }
     var enhanced: Bool
     @State private var findRequest = 0
 
@@ -1452,7 +1455,7 @@ struct RemoteEditorSheet: View {
             }
             if enhanced {
                 HStack {
-                    Toggle(L("Back up on this Mac before saving", "Копия на Mac перед сохранением"), isOn: $file.keepBackup)
+                    Toggle(L("Back up on this Mac before saving", "Копия на Mac перед сохранением"), isOn: $draft.file.keepBackup)
                         .help(L("Unencrypted, owner-only copy in Application Support", "Незашифрованная копия в Application Support с доступом только владельцу"))
                     Button(L("Backups", "Копии")) {
                         do { NSWorkspace.shared.open(try EditorBackup.folder()) } catch { store.problem = error.localizedDescription }
@@ -1460,24 +1463,21 @@ struct RemoteEditorSheet: View {
                     Spacer()
                     Button(L("Find", "Найти"), systemImage: "magnifyingglass") { findRequest += 1 }.keyboardShortcut("f")
                 }
-                CodeEditor(text: $file.content, findRequest: findRequest)
+                CodeEditor(text: $draft.file.content, findRequest: findRequest)
                     .frame(minHeight: 305)
             } else {
-                TextEditor(text: $file.content).font(.system(size: 13, design: .monospaced)).frame(minHeight: 340)
+                TextEditor(text: $draft.file.content).font(.system(size: 13, design: .monospaced)).frame(minHeight: 340)
             }
             HStack {
                 Text(store.busy ? L("Saving…", "Сохранение…") : L("UTF-8 · Atomic file replacement", "UTF-8 · Атомарная замена файла")).font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button(L("Cancel", "Отмена")) { store.editing = nil; dismiss() }.keyboardShortcut(.cancelAction)
+                Button(L("Cancel", "Отмена")) { store.draft = nil; dismiss() }.keyboardShortcut(.cancelAction)
                 Button(L("Save", "Сохранить")) { store.saveText(file, backup: enhanced && file.keepBackup) }.buttonStyle(Primary()).keyboardShortcut("s", modifiers: .command)
             }
         }
         .padding(22)
         .frame(width: 680, height: 470)
         .disabled(store.busy).interactiveDismissDisabled(store.busy)
-        .onDisappear {
-            store.preserveDraft(file)
-        }
         .alert("SFTP", isPresented: Binding(get: { store.problem != nil }, set: { _ in store.problem = nil })) {} message: { Text(store.problem ?? "") }
     }
 }
