@@ -97,6 +97,23 @@ struct HostRow: View {
     @State private var confirm = false
     @ViewBuilder var options: some View {
         Button(L("Connect", "Подключиться")) { ws.open(h) }
+        Divider()
+        Button(L("Update Ubuntu…", "Обновить Ubuntu…"), systemImage: "arrow.down.circle") {
+            ws.panel = .command(.update(h))
+        }
+        Button(L("Reboot Server…", "Перезагрузить сервер…"), systemImage: "restart") {
+            ws.panel = .command(.reboot(h))
+        }
+        Menu(L("My Commands", "Мои команды")) {
+            ForEach(ws.snippets) { snippet in
+                Button(RemoteItem.display(snippet.menuTitle)) {
+                    ws.panel = .command(RemoteAction(host: h, title: snippet.menuTitle, command: snippet.command))
+                }
+            }
+            Divider()
+            Button(L("Add or Edit…", "Добавить или изменить…")) { ws.panel = .snippets }
+        }
+        Divider()
         Menu(L("Move to", "Переместить в")) {
             ForEach([""] + ws.library.paths,id:\.self) { path in
                 Button(path.isEmpty ? L("No Folder", "Без папки") : path) { ws.moveHost(h.id,to:path) }.disabled(h.group == path)
@@ -109,20 +126,24 @@ struct HostRow: View {
     }
     var body:some View {
         HStack(spacing:5) {
-            Button { ws.open(h) } label: {
-                HStack(spacing:10) {
-                    if compact { Image(systemName:h.favorite ? "star.fill" : "server.rack").foregroundStyle(h.favorite ? Color.orange : .secondary) }
-                    else { BadgeIcon(icon:"server.rack") }
-                    VStack(alignment:.leading,spacing:3) {
-                        Text(h.title).fontWeight(.medium)
-                        Text(h.endpoint).font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary)
-                    }.lineLimit(1)
-                    Spacer()
-                    if !compact { Text(h.group).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary); Image(systemName:"arrow.up.right").padding(.horizontal,10) }
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            HStack(spacing:10) {
+                if compact { Image(systemName:h.favorite ? "star.fill" : "server.rack").foregroundStyle(h.favorite ? Color.orange : .secondary) }
+                else { BadgeIcon(icon:"server.rack") }
+                VStack(alignment:.leading,spacing:3) {
+                    Text(h.title).fontWeight(.medium)
+                    Text(h.endpoint).font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary)
+                }.lineLimit(1)
+                Spacer()
+                if !compact { Text(h.group).lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary); Image(systemName:"arrow.up.right").padding(.horizontal,10) }
+            }.contentShape(Rectangle())
+            .onTapGesture(count: 2) { ws.selectedHostID = h.id; ws.open(h) }
+            .onTapGesture { ws.selectedHostID = h.id }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { ws.open(h) }
+            .help(L("Double-click to connect", "Двойной щелчок для подключения"))
             Menu { options } label: { Image(systemName:"ellipsis").frame(width:20,height:24) }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
-        }.padding(6).background(.primary.opacity(over ? 0.06 : 0),in:RoundedRectangle(cornerRadius:9))
+        }.padding(6).background(ws.selectedHostID == h.id ? Color.accent.opacity(0.13) : Color.primary.opacity(over ? 0.06 : 0),in:RoundedRectangle(cornerRadius:9))
             .onHover { over = $0 }.contextMenu { options }.draggable("harbor-host:" + h.id.uuidString)
             .alert(L("Remove “\(h.title)” from Harbor?", "Удалить «\(h.title)» из Harbor?"),isPresented:$confirm) {
                 Button(L("Cancel", "Отмена"),role:.cancel) {}

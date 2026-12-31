@@ -55,13 +55,15 @@ extension Workspace {
 
     func reopen(_ previous: Session, automatic: Bool = false) {
         previous.cancelRetry()
-        guard !locked, !previous.live, !automatic || previous.reconnectEnabled, let i = tabs.firstIndex(where: { $0 === previous }) else { return }
+        guard !locked, previous.action == nil, !previous.live, !automatic || previous.reconnectEnabled, let i = tabs.firstIndex(where: { $0 === previous }) else { return }
         do {
             if let h = previous.host { _ = try h.validated() }
             let replacement = try Session(previous.job, id: previous.id)
             replacement.attempts = automatic ? previous.attempts + 1 : 0
             replacement.customTitle = previous.customTitle
             replacement.followTerminal = previous.followTerminal
+            replacement.showFiles = previous.showFiles
+            replacement.dualFiles = previous.dualFiles
             replacement.localFiles.url = previous.localFiles.url
             replacement.reconnectEnabled = previous.reconnectEnabled
             replacement.monitorEnabled = previous.monitorEnabled
@@ -93,7 +95,7 @@ extension Workspace {
             neighbor = current
         }
         guard let neighbor, original !== neighbor else { return }
-        for item in [original, neighbor] { item.showFiles = false; item.dualFiles = false }
+        for item in [original, neighbor] { item.dualFiles = false }
         split = PanePair(first: original.id, second: neighbor.id, sideBySide: sideBySide)
         select(neighbor)
     }

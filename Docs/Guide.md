@@ -28,9 +28,15 @@ By default Harbor uses a temporary agent to verify the key. Adding the key to yo
 
 Use ⌘D or ⇧⌘D to open a local terminal beside or below the active one. The split menu also pairs existing tabs. ⇧⌘Return maximizes the selected pane and keeps the other session in its tab.
 
+Click a saved host to select it or double-click to connect. Right-click for **Update Ubuntu**, **Reboot Server** or **My Commands → Add or Edit…**. Root runs `apt update && apt upgrade -y` or `reboot`. Other accounts use `sudo`. Check the destination and full command, especially after importing snippets. This menu always asks for confirmation, even for auto-run snippets. Each action starts a separate SSH tab in the default remote directory without Multi-Exec or retries. Rebooting can disconnect sessions.
+
 Save a command with ⇧⌘J. New and edited snippets accept up to 256 UTF-8 bytes for the name and 65,536 bytes for the command. A snippet can insert text or send Return immediately. **Multi-Exec** sends keyboard input to selected sessions. New tabs are excluded while it is active. Turn it off before typing secrets.
 
-After signing in, select **SFTP**. The dual-pane view shows your Mac on the left and the server on the right. **Show Terminal** keeps the remote browser next to the shell. Use the context menu to rename, edit text, change permissions or copy a path. You can also drag files from Finder.
+After sign-in, type `cd /opt` to see the path in the status bar and the files on the right. Harbor uses OSC 7 or a window title such as `user@host: ~/folder`, common with Ubuntu Bash. If the shell or tmux omits this information, browse manually. Harbor leaves your shell configuration untouched. Disable tracking with the link icon inside nested SSH sessions, where the path may belong to another machine while SFTP stays on the original server.
+
+Use the sidebar icon to hide or restore files in this tab. The browser hides temporarily in split mode. **Settings** (⌘,) has independent switches for **Show remote files on the right** and **Follow the terminal directory**.
+
+For transfers, select **SFTP**. The dual-pane view shows your Mac on the left and the server on the right. **Show Terminal** keeps the remote browser next to the shell. Use the context menu to rename, edit text, change permissions or copy a path. You can also drag files from Finder.
 
 SFTP v3 requires a second channel over the existing SSH connection. Uploads require verified private file permissions. Overwriting relies on `posix-rename@openssh.com`. If unavailable, use a different name. Downloads require a reported file size. Transfers run one file at a time, with a 30-second idle timeout and no resume support. The text editor accepts UTF-8 files up to 1 MB.
 

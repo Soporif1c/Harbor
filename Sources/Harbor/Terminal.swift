@@ -130,24 +130,27 @@ final class Console: LocalProcessTerminalView {
 }
 
 enum Job {
-    case local, ssh(Host), create(String)
+    case local, ssh(Host), create(String), command(RemoteAction)
 }
 
 final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDelegate {
     let id: UUID
     let job: Job
     var host: Host? { if case let .ssh(h) = job { return h }; return nil }
+    var action: RemoteAction? { if case let .command(a) = job { return a }; return nil }
+    var destination: Host? { host ?? action?.host }
     @Published var customTitle: String?
     var title: String { customTitle ?? host?.title ?? L("Local", "Локальный") }
     let view = Console(frame: NSRect(x: 0, y: 0, width: 780, height: 420))
     @Published var live = true
     @Published var success = false
-    @Published var showFiles = false
-    @Published var ready = false
+    @Published var showFiles = false { didSet { syncFiles() } }
+    @Published var ready = false { didSet { syncFiles() } }
     @Published var size = ""
     @Published var terminalTitle = ""
     @Published var remoteDirectory: String?
-    @Published var followTerminal = false
+    @Published var followTerminal = true { didSet { syncFiles() } }
+    var hasOSC7 = false
     @Published var broadcastIncluded = true
     @Published var reconnectEnabled = false
     @Published var monitorEnabled = false
@@ -168,6 +171,12 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
     init(_ job: Job, id: UUID = UUID()) throws {
         self.id = id
         self.job = job
+        if let action {
+            guard action.valid else { throw Problem(L("Invalid command.", "Недопустимая команда.")) }
+            _ = try action.host.validated()
+            customTitle = RemoteItem.display(action.title) + " · " + action.host.title
+            broadcastIncluded = false
+        }
         if let host {
             reconnectEnabled = host.reconnect
             monitorEnabled = host.monitoring
@@ -195,6 +204,9 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         switch job {
         case .local: exe = "/bin/zsh"; args = ["-l"]
         case .ssh(let h): exe = "/usr/bin/ssh"; args = sshOptions + h.sshArgs(socket: socket, retry: attempts > 0, defaults: defaults)
+        case .command(let action):
+            exe = "/usr/bin/ssh"
+            args = sshOptions + action.host.sshArgs(socket: "", commandOnly: true, defaults: defaults) + [action.command]
         case .create(let path): exe = "/usr/bin/ssh-keygen"; args = ["-q", "-t", "ed25519", "-f", path, "-C", path.fileName]
         }
         let env = ProcessInfo.processInfo.environment
@@ -245,6 +257,7 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
         stopped = true
         timer?.invalidate()
         timer = nil
+        files?.follow(nil)
         files?.cancel()
 
         let sock = socket
@@ -317,28 +330,16 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         let cleaned = RemoteItem.display(title).clean
         let limited = cleaned.count > 80 ? String(cleaned.prefix(80)) + "…" : cleaned
-        DispatchQueue.main.async { self.terminalTitle = limited }
+        let directory = RemoteDirectory.shellTitle(title)
+        DispatchQueue.main.async {
+            self.terminalTitle = limited
+            if let directory { self.receiveDirectory(directory, explicit: false) }
+        }
     }
 
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
-        guard let directory, !directory.isEmpty else { return }
-        let extracted: String?
-        if directory.hasPrefix("file://"), let url = URL(string: directory) {
-            extracted = url.path.isEmpty ? nil : url.path
-        } else if directory.hasPrefix("/") {
-            extracted = directory
-        } else {
-            extracted = nil
-        }
-        guard let dir = extracted, !dir.utf8.contains(0) else { return }
-        DispatchQueue.main.async {
-            if self.remoteDirectory != dir {
-                self.remoteDirectory = dir
-                if self.followTerminal && self.showFiles && self.ready && self.live, let files = self.files, !files.busy {
-                    files.load(dir)
-                }
-            }
-        }
+        guard let directory, let path = RemoteDirectory.osc7(directory) else { return }
+        DispatchQueue.main.async { self.receiveDirectory(path, explicit: true) }
     }
 
     func processTerminated(source: TerminalView, exitCode: Int32?) {
@@ -358,21 +359,57 @@ final class Session: ObservableObject, Identifiable, LocalProcessTerminalViewDel
 
 final class TerminalHostView: NSView {
     private weak var hosted: Console?
+    var onAttach: ((NSWindow) -> Void)?
+
     func mount(_ console: Console) {
-        guard hosted !== console else {
-            if console.superview !== self {
-                console.removeFromSuperview()
-                addSubview(console)
-            }
-            console.frame = bounds
-            return
-        }
-        hosted?.removeFromSuperview()
-        console.removeFromSuperview()
-        console.frame = bounds
-        console.autoresizingMask = [.width, .height]
-        addSubview(console)
+        // An outgoing SwiftUI pane may still receive updates after its console
+        // was transferred. Only a new binding may claim the view.
+        guard hosted !== console else { return }
+        unmount()
         hosted = console
+        if window != nil { attach() }
+    }
+
+    func unmount() {
+        if hosted?.superview === self { hosted?.removeFromSuperview() }
+        hosted = nil
+    }
+
+    private func attach() {
+        guard let console = hosted else { return }
+        if console.superview !== self {
+            console.removeFromSuperview()
+            console.autoresizingMask = []
+            addSubview(console)
+        }
+        resizeConsole()
+        console.needsDisplay = true
+        DispatchQueue.main.async { [weak self, weak console] in
+            guard let self, let console, console.superview === self, let window = self.window else { return }
+            self.onAttach?(window)
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { attach() }
+    }
+
+    private func resizeConsole() {
+        // Split views pass through zero and partial frames during reparenting.
+        // Preserve the last usable PTY size until the next real layout.
+        guard let console = hosted, console.superview === self,
+              bounds.width >= 80, bounds.height >= 44, console.frame != bounds else { return }
+        console.frame = bounds
+        console.needsDisplay = true
+    }
+
+    override func layout() {
+        super.layout()
+        resizeConsole()
+    }
+    override func resizeSubviews(withOldSize oldSize: NSSize) {
+        resizeConsole()
     }
 }
 
@@ -382,20 +419,21 @@ struct TerminalPane: NSViewRepresentable {
     @AppStorage("font") var font = 14.0
     func makeNSView(context: Context) -> TerminalHostView {
         let host = TerminalHostView(frame: .zero)
-        let view = session.view
-        host.mount(view)
-        DispatchQueue.main.async {
-            session.start()
-            if focus { view.window?.makeFirstResponder(view) }
-        }
+        host.mount(session.view)
         return host
     }
     func updateNSView(_ host: TerminalHostView, context: Context) {
+        host.onAttach = { [weak session, focus] window in
+            guard let session else { return }
+            session.start()
+            if focus { window.makeFirstResponder(session.view) }
+        }
         host.mount(session.view)
         if session.view.font.pointSize != font {
             session.view.font = .monospacedSystemFont(ofSize: font, weight: .regular)
         }
     }
+    static func dismantleNSView(_ host: TerminalHostView, coordinator: ()) { host.unmount() }
 }
 
 struct ShellView: View {
@@ -404,6 +442,7 @@ struct ShellView: View {
     private var connectionStatus: String {
         if let n = tab.retryDelay { return L("Retrying in \(n)s", "Повтор через \(n) с") }
         if !tab.live { return L("Ended", "Завершён") }
+        if tab.action != nil { return L("SSH command", "Команда SSH") }
         if tab.host == nil { return L("Local session", "Локальный сеанс") }
         if tab.attempts > 0 { return tab.ready ? L("SSH reconnected", "SSH восстановлен") : L("Connecting (\(tab.attempts) of 3)", "Подключение \(tab.attempts) из 3") }
         return tab.ready ? L("SSH connected", "SSH подключён") : L("Waiting for sign-in", "Ожидание входа")
@@ -412,8 +451,8 @@ struct ShellView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: tab.host == nil ? "terminal" : "server.rack").foregroundStyle(Color.accent)
-                Text(tab.host?.endpoint ?? "zsh")
+                Image(systemName: tab.destination == nil ? "terminal" : "server.rack").foregroundStyle(Color.accent)
+                Text(tab.destination?.endpoint ?? "zsh")
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(1)
                 if let h = tab.host, !paired {
@@ -433,37 +472,39 @@ struct ShellView: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Menu {
-                    if ws.snippets.isEmpty {
-                        Text(L("No saved snippets", "Нет сохранённых сниппетов"))
-                    } else {
-                        ForEach(ws.snippets) { snippet in
-                            Button(snippet.menuTitle) { tab.insertSnippet(snippet) }
+                if tab.action == nil {
+                    Menu {
+                        if ws.snippets.isEmpty {
+                            Text(L("No saved snippets", "Нет сохранённых сниппетов"))
+                        } else {
+                            ForEach(ws.snippets) { snippet in
+                                Button(snippet.menuTitle) { tab.insertSnippet(snippet) }
+                            }
                         }
-                    }
-                    Divider()
-                    Button(L("Manage Snippets…", "Управлять сниппетами…")) { ws.panel = .snippets }
-                } label: {
-                    Image(systemName: "text.insert").font(.system(size: 14, weight: .medium))
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(L("Command Snippets", "Сниппеты команд"))
-                .disabled(!tab.live)
-
-                if ws.liveTabCount >= 2 {
-                    Button {
-                        ws.broadcast.toggle()
+                        Divider()
+                        Button(L("Manage Snippets…", "Управлять сниппетами…")) { ws.panel = .snippets }
                     } label: {
-                        Image(systemName: "rectangle.on.rectangle.angled")
-                            .foregroundStyle(ws.broadcast ? Color.orange : .primary)
+                        Image(systemName: "text.insert").font(.system(size: 14, weight: .medium))
                     }
-                    .buttonStyle(.borderless)
-                    .help(ws.broadcast ? L("Turn Off Multi-Exec", "Выключить синхроввод (Multi-Exec)") : L("Enable Multi-Exec for Open Tabs", "Включить синхроввод в открытые вкладки (Multi-Exec)"))
-                    if ws.broadcast {
-                        Toggle("", isOn: $tab.broadcastIncluded)
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                            .help(L("Include in Multi-Exec", "Участвовать в синхровводе"))
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help(L("Command Snippets", "Сниппеты команд"))
+                    .disabled(!tab.live)
+
+                    if ws.liveTabCount >= 2 {
+                        Button {
+                            ws.broadcast.toggle()
+                        } label: {
+                            Image(systemName: "rectangle.on.rectangle.angled")
+                                .foregroundStyle(ws.broadcast ? Color.orange : .primary)
+                        }
+                        .buttonStyle(.borderless)
+                        .help(ws.broadcast ? L("Turn Off Multi-Exec", "Выключить синхроввод (Multi-Exec)") : L("Enable Multi-Exec for Open Tabs", "Включить синхроввод в открытые вкладки (Multi-Exec)"))
+                        if ws.broadcast {
+                            Toggle("", isOn: $tab.broadcastIncluded)
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .help(L("Include in Multi-Exec", "Участвовать в синхровводе"))
+                        }
                     }
                 }
 
@@ -471,20 +512,27 @@ struct ShellView: View {
                     IconButton(icon: "arrow.up.left.and.arrow.down.right", hint: L("Maximize This Pane", "Развернуть эту панель")) { ws.select(tab); ws.split = nil }
                 } else {
                 IconButton(icon: "magnifyingglass", hint: L("Find  ⌘F", "Найти  ⌘F")) { tab.find() }
-                IconButton(icon: "plus.square.on.square", hint: L("Duplicate Tab", "Дублировать вкладку")) { ws.open(tab.host) }
+                IconButton(icon: "plus.square.on.square", hint: L("Duplicate Tab", "Дублировать вкладку")) { ws.open(tab.destination) }
                 }
                 if let h = tab.host {
                     IconButton(icon: "waveform.path.ecg", hint: L("Server monitoring", "Мониторинг сервера")) { tab.monitorEnabled.toggle() }
                         .foregroundStyle(tab.monitorEnabled ? Color.accent : .secondary)
                     if !paired {
+                    IconButton(icon: "sidebar.right", hint: L("Remote sidebar", "Файлы справа")) {
+                        if tab.dualFiles { tab.dualFiles = false } else { tab.showFiles.toggle() }
+                    }.disabled(!tab.ready || !tab.live).foregroundStyle(tab.showFiles && !tab.dualFiles ? Color.accent : .secondary)
                     IconButton(icon: "bookmark", hint: L("Save or Edit Server", "Сохранить или изменить сервер")) {
                         ws.panel = .host(ws.library.hosts.first(where: { $0.id == h.id }) ?? h)
                     }
                     }
                     Button {
                         if paired { ws.select(tab); ws.split = nil }
-                        tab.showFiles.toggle()
-                        tab.dualFiles = tab.showFiles
+                        if tab.dualFiles {
+                            tab.dualFiles = false
+                        } else {
+                            tab.showFiles = true
+                            tab.dualFiles = true
+                        }
                     } label: { Label("SFTP", systemImage: "folder") }
                         .buttonStyle(.bordered)
                         .tint(tab.showFiles ? Color.accent : nil)
@@ -509,7 +557,7 @@ struct ShellView: View {
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .background(Color.orange.opacity(0.12))
             }
-            if tab.showFiles && tab.dualFiles && tab.live, let store = tab.files {
+            if !paired && tab.ready && tab.showFiles && tab.dualFiles && tab.live, let store = tab.files {
                 TransferView(tab: tab, store: store)
             } else {
             HStack(spacing: 0) {
@@ -529,14 +577,22 @@ struct ShellView: View {
                                 }
                             }
                             Spacer()
-                            Button(L("Reopen", "Открыть заново")) { ws.reopen(tab) }.buttonStyle(.borderedProminent)
+                            if tab.action == nil {
+                                Button(L("Reopen", "Открыть заново")) { ws.reopen(tab) }.buttonStyle(.borderedProminent)
+                            } else {
+                                Button(L("Close", "Закрыть")) { ws.close(tab) }
+                            }
                         }.padding(12)
                     }
                 }
-                if tab.showFiles, tab.live, let files = tab.files {
+                if !paired, tab.ready, tab.showFiles, tab.live, let files = tab.files {
                     Divider()
                     VStack(spacing: 0) {
-                        Button(L("Dual Pane", "Две панели"), systemImage: "rectangle.split.2x1") { tab.dualFiles = true }.padding(.top, 8)
+                        HStack {
+                            Button(L("Dual Pane", "Две панели"), systemImage: "rectangle.split.2x1") { tab.dualFiles = true }
+                            Spacer()
+                            IconButton(icon: "xmark", hint: L("Hide remote files", "Скрыть файлы сервера")) { tab.showFiles = false }
+                        }.padding(.horizontal, 12).padding(.top, 6)
                         FilePane(store: files, followTerminal: $tab.followTerminal) { path in
                             tab.insertEscapedPath(path)
                         }
@@ -547,7 +603,9 @@ struct ShellView: View {
             HStack(spacing: 8) {
                 Circle().fill(tab.live ? (tab.host == nil || tab.ready ? Color.accent : .orange) : .secondary).frame(width: 7, height: 7)
                 Text(connectionStatus).lineLimit(1)
-                if !tab.terminalTitle.isEmpty {
+                if let path = tab.remoteDirectory {
+                    Text(path).font(.caption.monospaced()).lineLimit(1).truncationMode(.middle).help(path)
+                } else if !tab.terminalTitle.isEmpty {
                     Text("·").foregroundStyle(.tertiary)
                     Text(tab.terminalTitle).lineLimit(1).truncationMode(.middle)
                 }

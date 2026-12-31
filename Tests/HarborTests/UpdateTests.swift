@@ -54,6 +54,7 @@ final class UpdateTests: XCTestCase {
     // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
     // folder. The optional GitHub check uses the published detached signature.
     func testPackagedUpgrade() throws {
+        let old = ReleaseVersion("0.1.1")!
         guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
             throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
         }

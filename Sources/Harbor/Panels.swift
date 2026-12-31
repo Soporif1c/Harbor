@@ -429,6 +429,8 @@ struct SnippetsSheet: View {
                 BadgeIcon(icon: "text.insert")
                 Text(L("Command Snippets", "Сниппеты команд")).font(.title2.bold())
             }
+            Text(L("Right-click a server to run a saved snippet after reviewing it.", "Для запуска сниппета нажмите правой кнопкой на сервер и выберите «Мои команды»."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if !ws.snippets.isEmpty {
                 List {
                     ForEach(ws.snippets) { snippet in
@@ -496,7 +498,7 @@ struct Preferences: View {
     @AppStorage("theme") var theme = "dark"
     @AppStorage("font") var font = 14.0
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(L("Settings", "Настройки")).font(.title2.bold())
             Picker(L("Language", "Язык"), selection: Binding(
                 get: { LanguageSettings.shared.choice },
@@ -516,6 +518,9 @@ struct Preferences: View {
             }
             Text("❯ ssh user@host").font(.system(size: font, design: .monospaced)).foregroundStyle(Color.mintText)
                 .padding().frame(maxWidth: .infinity, alignment: .leading).background(Color(nsColor: Session.ink), in: RoundedRectangle(cornerRadius: 10))
+            Divider()
+            Toggle(L("Show remote files on the right", "Показывать файлы сервера справа"), isOn: $ws.showRemoteFiles)
+            Toggle(L("Follow the terminal directory", "Следовать за папкой терминала"), isOn: $ws.followRemoteFolder)
             Divider()
             Toggle(L("Lock with Touch ID or Mac password", "Блокировка через Touch ID или пароль Mac"), isOn: Binding(get: { ws.lockEnabled }, set: { ws.authenticate(enable: $0) }))
                 .disabled(ws.authenticating)

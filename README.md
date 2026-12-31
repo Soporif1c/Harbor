@@ -3,13 +3,13 @@
 <p align="center"><strong>SSH, SFTP and a local terminal for macOS</strong><br>
 Keep a shell open, watch server metrics and edit remote files in the same window.</p>
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
-<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.1"><b>Download 0.1.1</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
+<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.2"><b>Download 0.1.2</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
 
 ![Harbor showing an SSH terminal, live server metrics and the SFTP browser](Docs/Media/workspace.png)
 
 ## From a saved host to a live session
 
-Press **⌘L** to connect by address or SSH alias. Once connected, open **SFTP** to browse the server over the same SSH connection. Keep the terminal visible alongside remote files, or switch to two file panes to transfer files between your Mac and the server.
+Double-click a saved server or press **⌘L** for Quick Connect. Remote files appear beside the terminal. In a supported shell, type `cd /opt` to open the same folder in the sidebar. Select **SFTP** to transfer files between your Mac and the server.
 
 <p align="center"><img src="Docs/Media/session.gif" width="650" alt="Typing a command to follow API logs, then opening the SFTP side panel"></p>
 
@@ -25,6 +25,7 @@ Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments
 | --- | --- |
 | Connect with a key | Choose a file, paste a private key or generate Ed25519. Reuse it across profiles and optionally save its passphrase in macOS Keychain. |
 | Work on two hosts | Split tabs side by side or vertically. Use Multi-Exec to type into selected sessions together. |
+| Run a command | Right-click a host to update Ubuntu, reboot or run a saved snippet. Review the target and command before running. |
 | Check a server | View CPU, memory, disk usage and uptime. After a dropped connection, Harbor can reconnect without replaying commands. |
 | Reach an internal service | Set a jump host, local or remote port forwarding, or a SOCKS5 proxy. |
 | Protect a workspace | Lock the interface with Touch ID or your Mac password. Create a password-encrypted library backup. |
@@ -33,11 +34,11 @@ Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments
 
 **Apple Silicon · macOS 14 or later · English and Russian**
 
-1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.1). Compare its SHA-256 digest with `SHA256SUMS.txt`.
+1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.2). Compare its SHA-256 digest with `SHA256SUMS.txt`.
 2. Open the disk image and drag **Harbor.app** to Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block its first launch.
 3. Open **Settings → Language** with **⌘,**. Harbor follows macOS by default, using Russian for a Russian primary language and English otherwise. You can override it at any time.
 
-**Updates** · Install 0.1.1 manually once. With [GitHub CLI](https://cli.github.com/) signed in to the private repository, Harbor checks daily, verifies the release signature and updates on quit. [Setup and troubleshooting](Docs/Guide.md#updates).
+**Updates** · Only 0.1.0 needs a manual upgrade. From 0.1.1, choose **Harbor → Check for Updates**. With [GitHub CLI](https://cli.github.com/) signed in to the private repository, Harbor checks daily, verifies the release signature and updates on quit. [Setup and troubleshooting](Docs/Guide.md#updates).
 
 Before accepting a new host, verify its fingerprint with the server administrator. Profiles store key paths. Private key files and Keychain entries stay on your Mac. JSON exports are unencrypted and include full snippet text. [Read about backups and keys](Docs/Guide.md#backups-and-local-data).
 

@@ -658,7 +658,31 @@ struct EditingFile: Identifiable {
 final class FileStore: ObservableObject {
     @Published var path = "."
     @Published var items = [RemoteItem]()
-    @Published var busy = false
+    @Published var busy = false {
+        didSet {
+            if !busy && pendingPath != nil { scheduleFollow() }
+        }
+    }
+    private var pendingPath: String?
+    private var followWork: DispatchWorkItem?
+
+    func follow(_ directory: String?) {
+        pendingPath = directory
+        scheduleFollow()
+    }
+
+    private func scheduleFollow() {
+        followWork?.cancel()
+        followWork = nil
+        guard pendingPath != nil, !busy else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.busy, let directory = self.pendingPath else { return }
+            self.pendingPath = nil
+            if !self.loaded || self.path != directory { self.load(directory) }
+        }
+        followWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
+    }
     @Published var loaded = false
     @Published var status = ""
     @Published var progressFraction: Double?
@@ -743,7 +767,19 @@ final class FileStore: ObservableObject {
         return n.uint64Value
     }
 
+    // Terminal output can change the directory while a confirmation is open.
+    // Never apply an old selection to a different directory.
+    func stillIn(_ directory: String) -> Bool {
+        guard path.utf8.elementsEqual(directory.utf8), !busy else {
+            problem = L("The directory is changing or has changed. Check the path and try again.",
+                        "Папка меняется или уже изменилась. Проверьте путь и повторите действие.")
+            return false
+        }
+        return true
+    }
+
     func upload(urls: [URL]? = nil) {
+        let targetDir = path
         let selected: [URL]
         if let urls {
             selected = urls.filter(\.isFileURL)
@@ -755,7 +791,7 @@ final class FileStore: ObservableObject {
             guard panel.runModal() == .OK else { return }
             selected = panel.urls
         }
-        guard !selected.isEmpty else { return }
+        guard !selected.isEmpty, stillIn(targetDir) else { return }
         let existingNames = Set(items.map(\.name))
         let conflicts = selected.filter { existingNames.contains($0.lastPathComponent) }
         guard Set(selected.map(\.lastPathComponent)).count == selected.count else {
@@ -783,8 +819,7 @@ final class FileStore: ObservableObject {
                 filesToSend = selected.filter { !existingNames.contains($0.lastPathComponent) }
             }
         }
-        guard !filesToSend.isEmpty else { return }
-        let targetDir = path
+        guard !filesToSend.isEmpty, stillIn(targetDir) else { return }
         let totalCount = filesToSend.count
         load(targetDir) { client, _ in
             for (index, url) in filesToSend.enumerated() {
@@ -881,9 +916,10 @@ final class FileStore: ObservableObject {
     }
 
     func download(_ item: RemoteItem) {
+        let directory = path
         let panel = NSSavePanel()
         panel.nameFieldStringValue = item.displayName.replacingOccurrences(of: ":", with: "_")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard panel.runModal() == .OK, let url = panel.url, stillIn(directory) else { return }
         let source = child(item.name)
         var st = Darwin.stat()
         let approvedReplacement = lstat(url.path, &st) == 0
@@ -996,6 +1032,7 @@ struct FilePane: View {
     @State private var filter = ""
     @State private var pathDraft = "."
     @State private var dropTarget = false
+    @State private var confirmationPath = ""
     @State private var showNewFolder = false
     @State private var newFolderName = ""
     @State private var renaming: RemoteItem?
@@ -1012,6 +1049,7 @@ struct FilePane: View {
     }
 
     var body: some View {
+        let directory = store.path
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
                 IconButton(icon: "arrow.up", hint: L("Up One Level", "На уровень выше")) { store.load(store.child("..")) }
@@ -1033,9 +1071,9 @@ struct FilePane: View {
                         Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").font(.caption2) }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 6).padding(.vertical, 4).background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                IconButton(icon: "folder.badge.plus", hint: L("New Folder", "Новая папка")) { newFolderName = ""; showNewFolder = true }
+                IconButton(icon: "folder.badge.plus", hint: L("New Folder", "Новая папка")) { confirmationPath = directory; newFolderName = ""; showNewFolder = true }
                 IconButton(icon: hidden ? "eye" : "eye.slash", hint: L("Hidden Files", "Скрытые файлы")) { hidden.toggle() }
-                IconButton(icon: followTerminal ? "link.circle.fill" : "link.circle", hint: L("Follow Terminal Directory (OSC 7)", "Следовать за каталогом терминала (OSC 7)")) {
+                IconButton(icon: followTerminal ? "link.circle.fill" : "link.circle", hint: L("Follow Terminal Directory", "Следовать за каталогом терминала")) {
                     followTerminal.toggle()
                 }.foregroundStyle(followTerminal ? Color.accent : .secondary)
             }
@@ -1086,9 +1124,9 @@ struct FilePane: View {
                                 NSPasteboard.general.setString(store.child(item.name), forType: .string)
                             }
                             Divider()
-                            Button(L("Rename…", "Переименовать…")) { renameDraft = item.name; renaming = item }
-                            Button(L("Permissions (chmod)…", "Права доступа (chmod)…")) { chmodDraft = String(format: "%03o", item.mode & 0o777); chmodTarget = item }
-                            Button(item.folder ? L("Delete Empty Folder…", "Удалить пустую папку…") : L("Delete…", "Удалить…"), role: .destructive) { deleting = item }
+                            Button(L("Rename…", "Переименовать…")) { confirmationPath = directory; renameDraft = item.name; renaming = item }
+                            Button(L("Permissions (chmod)…", "Права доступа (chmod)…")) { confirmationPath = directory; chmodDraft = String(format: "%03o", item.mode & 0o777); chmodTarget = item }
+                            Button(item.folder ? L("Delete Empty Folder…", "Удалить пустую папку…") : L("Delete…", "Удалить…"), role: .destructive) { confirmationPath = directory; deleting = item }
                         }
                     }
                 }
@@ -1136,23 +1174,23 @@ struct FilePane: View {
         .alert(L("New Folder", "Новая папка"), isPresented: $showNewFolder) {
             TextField(L("Folder name", "Имя папки"), text: $newFolderName)
             Button(L("Cancel", "Отмена"), role: .cancel) {}
-            Button(L("Create", "Создать")) { store.createFolder(name: newFolderName) }
+            Button(L("Create", "Создать")) { if store.stillIn(confirmationPath) { store.createFolder(name: newFolderName) } }
         }
         .alert(L("Rename", "Переименовать"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), presenting: renaming) { item in
             TextField(L("New name", "Новое имя"), text: $renameDraft)
             Button(L("Cancel", "Отмена"), role: .cancel) {}
-            Button(L("Save", "Сохранить")) { store.renameItem(item, to: renameDraft) }
+            Button(L("Save", "Сохранить")) { if store.stillIn(confirmationPath) { store.renameItem(item, to: renameDraft) } }
         }
         .alert(L("Permissions (chmod)", "Права доступа (chmod)"), isPresented: Binding(get: { chmodTarget != nil }, set: { if !$0 { chmodTarget = nil } }), presenting: chmodTarget) { item in
             TextField(L("For example, 600, 644, 755", "Например, 600, 644, 755"), text: $chmodDraft)
             Button(L("Cancel", "Отмена"), role: .cancel) {}
-            Button(L("Apply", "Применить")) { store.chmodItem(item, octal: chmodDraft) }
+            Button(L("Apply", "Применить")) { if store.stillIn(confirmationPath) { store.chmodItem(item, octal: chmodDraft) } }
         } message: { item in
             Text(L("Current permissions for “\(item.displayName)”: \(item.permissionsText) (\(item.octalMode))", "Текущие права «\(item.displayName)»: \(item.permissionsText) (\(item.octalMode))"))
         }
         .alert(L("Delete on server?", "Удалить на сервере?"), isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
             Button(L("Cancel", "Отмена"), role: .cancel) {}
-            Button(L("Delete", "Удалить"), role: .destructive) { store.deleteItem(item) }
+            Button(L("Delete", "Удалить"), role: .destructive) { if store.stillIn(confirmationPath) { store.deleteItem(item) } }
         } message: { item in
             Text(item.folder ? L("This will delete the empty folder “\(item.displayName)”.", "Пустая папка «\(item.displayName)» будет удалена.") : L("This will permanently delete “\(item.displayName)”.", "Файл «\(item.displayName)» будет удалён без возможности восстановления."))
         }

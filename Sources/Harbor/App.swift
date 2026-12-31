@@ -122,6 +122,7 @@ struct Root: View {
                 case .config: ConfigImport()
                 case .settings: Preferences()
                 case .snippets: SnippetsSheet()
+                case .command(let action): ConfirmCommand(action: action)
                 }
             }
             .alert("Harbor", isPresented: Binding(get: { ws.error != nil }, set: { _ in ws.error = nil })) {} message: { Text(ws.error ?? "") }
@@ -176,7 +177,7 @@ struct TabLabel: View {
         HStack(spacing: 7) {
             Button { ws.select(tab) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: tab.live ? (tab.host == nil ? "terminal" : "server.rack") : "stop.circle")
+                    Image(systemName: tab.live ? (tab.destination == nil ? "terminal" : "server.rack") : "stop.circle")
                         .foregroundStyle(tab.live ? Color.accent : .secondary)
                     Text(tab.title).lineLimit(1).frame(maxWidth: 145)
                     if ws.broadcast && tab.live && tab.broadcastIncluded {

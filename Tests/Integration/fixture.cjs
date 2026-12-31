@@ -21,17 +21,20 @@ const peer = new Server({hostKeys:[read('server')]}, client => {
       })
     })
     session.on('exec', (accept, reject, info) => {
-      if (info.command !== 'sh -s') return reject()
+      if (info.command !== 'sh -s' && info.command !== 'printf harbor-preset') return reject()
       // The fixture only returns a fixed sample. It never evaluates client commands.
       const channel = accept()
       channel.on('data', () => {})
-      channel.write('HBRSTAT 37 61 48 92251\n')
+      channel.write(info.command === 'printf harbor-preset' ? 'preset-ok\n' : 'HBRSTAT 37 61 48 92251\n')
       channel.exit(0)
       channel.end()
     })
     session.on('sftp', accept => {
       const sftp = accept()
-      sftp.on('REALPATH', id => sftp.name(id,[{filename:'/demo',longname:'/demo',attrs:{}}]))
+      sftp.on('REALPATH', (id,path) => {
+        const dir = path.startsWith('/') ? path : '/demo'
+        sftp.name(id,[{filename:dir,longname:dir,attrs:{}}])
+      })
       sftp.on('OPENDIR', id => sftp.handle(id,Buffer.from('test')))
       sftp.on('READDIR', id => sftp.status(id,1))
       sftp.on('CLOSE', id => sftp.status(id,0))

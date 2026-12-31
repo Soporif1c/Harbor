@@ -301,21 +301,23 @@ struct Host: Codable, Identifiable, Equatable {
         h.port = ep.port
         return try h.validated()
     }
-    func sshArgs(socket: String, retry: Bool = false, defaults: UserDefaults = .standard) -> [String] {
-        var args = ["-M", "-S", socket, "-o", "ControlPersist=no",
-                    "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"]
+    func sshArgs(socket: String, retry: Bool = false, commandOnly: Bool = false, defaults: UserDefaults = .standard) -> [String] {
+        var args = commandOnly
+            ? ["-t", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"]
+            : ["-M", "-S", socket, "-o", "ControlPersist=no"]
+        args += ["-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"]
         if retry {
             args += ["-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=12","-o","ConnectionAttempts=1"]
         }
         if !login.isEmpty { args += ["-l", login] }
         if !port.isEmpty { args += ["-p", port] }
         if !jump.isEmpty { args += ["-J", jump] }
-        if forwardAgent { args += ["-o", "ForwardAgent=yes"] }
+        if !commandOnly && forwardAgent { args += ["-o", "ForwardAgent=yes"] }
         if !key.isEmpty {
             if SSHKeychain.enabled(key, defaults: defaults) { args += ["-o", "UseKeychain=yes"] }
             args += ["-o", "IdentitiesOnly=yes", "-i", key]
         }
-        if !localPort.isEmpty {
+        if !commandOnly && !localPort.isEmpty {
             let dest = target.contains(":") ? "[\(target)]" : target
             switch tunnelKind {
             case .local:
@@ -619,7 +621,7 @@ struct ExportBundle: Codable {
 }
 enum Page: Hashable { case home, keys, tab(UUID) }
 enum Panel: Identifiable {
-    case folder(String, String), host(Host), generate, config, settings, snippets
+    case folder(String, String), host(Host), generate, config, settings, snippets, command(RemoteAction)
     var id: String {
         switch self {
         case .folder(let old, let parent): return "folder:\(old):\(parent)"
@@ -628,6 +630,7 @@ enum Panel: Identifiable {
         case .config: return "config"
         case .settings: return "settings"
         case .snippets: return "snippets"
+        case .command(let action): return action.id.uuidString
         }
     }
 }
@@ -653,6 +656,22 @@ enum Panel: Identifiable {
     @Published var tabs = [Session]()
     @Published var split: PanePair?
     @Published var error: String?
+    @Published var selectedHostID: UUID?
+    @Published var showRemoteFiles = true {
+        didSet {
+            defaults.set(showRemoteFiles, forKey: "showRemoteFiles")
+            for tab in tabs where tab.host != nil {
+                tab.dualFiles = false
+                tab.showFiles = showRemoteFiles
+            }
+        }
+    }
+    @Published var followRemoteFolder = true {
+        didSet {
+            defaults.set(followRemoteFolder, forKey: "followRemoteFolder")
+            for tab in tabs where tab.host != nil { tab.followTerminal = followRemoteFolder }
+        }
+    }
     @Published var sidebar = true
     @Published var closing: Session?
     @Published var query = ""
@@ -660,7 +679,7 @@ enum Panel: Identifiable {
     @Published var quickKey = ""
     @Published var broadcast = false
     var current: Session? { tabs.first { page == .tab($0.id) } }
-    var liveTabCount: Int { tabs.filter(\.live).count }
+    var liveTabCount: Int { tabs.filter { $0.live && $0.action == nil }.count }
     var snippets: [Snippet] { library.snippets ?? [] }
     private let defaults: UserDefaults
     let launchRetry: (Session) -> Void
@@ -668,6 +687,8 @@ enum Panel: Identifiable {
     init(defaults: UserDefaults = .standard, launchRetry: @escaping (Session) -> Void = { $0.start() }) {
         self.launchRetry = launchRetry
         self.defaults = defaults
+        showRemoteFiles = defaults.object(forKey: "showRemoteFiles") as? Bool ?? true
+        followRemoteFolder = defaults.object(forKey: "followRemoteFolder") as? Bool ?? true
         lockEnabled = defaults.bool(forKey: "lockEnabled")
         locked = lockEnabled
         if let n = defaults.object(forKey: "idleMinutes") as? Int, [0,1,5,15,30].contains(n) { idleMinutes = n }
@@ -755,6 +776,8 @@ enum Panel: Identifiable {
         do {
             let profile = try host?.validated()
             let session = try Session(profile.map { .ssh($0) } ?? .local)
+            session.showFiles = profile != nil && showRemoteFiles
+            session.followTerminal = followRemoteFolder
             bind(session)
             if broadcast { session.broadcastIncluded = false }
             tabs.append(session)
@@ -766,8 +789,8 @@ enum Panel: Identifiable {
         } catch { self.error = error.localizedDescription }
     }
     func broadcastInput(from source: Session, data: ArraySlice<UInt8>) {
-        guard !locked, broadcast, source.live, source.broadcastIncluded, source.host == nil || source.ready else { return }
-        let targets = tabs.filter { $0 !== source && $0.live && $0.broadcastIncluded && ($0.host == nil || $0.ready) }
+        guard !locked, broadcast, source.action == nil, source.live, source.broadcastIncluded, source.host == nil || source.ready else { return }
+        let targets = tabs.filter { $0 !== source && $0.action == nil && $0.live && $0.broadcastIncluded && ($0.host == nil || $0.ready) }
         guard !targets.isEmpty else { return }
         for target in targets {
             // Writing directly to the PTY prevents a second user-input event.
