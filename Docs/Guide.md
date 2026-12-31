@@ -1,0 +1,74 @@
+# Harbor for macOS
+
+[Home](../README.md) · **English** · [Русский](Guide.ru.md)
+
+Harbor combines a local zsh shell, OpenSSH, SFTP and a server library. The release build targets Apple Silicon and macOS 14 or later. Open **Settings → Language** (⌘,) to follow the primary macOS language or choose English or Russian. This preference is local to your Mac. System dialogs and remote command output may use their own language.
+
+## First connection
+
+1. Open Harbor from Applications. If you built it locally, open `dist/Harbor.app`.
+2. Press ⇧⌘N and enter `Atlas/Production`. Harbor creates both folders. Drag a server or a folder to change its parent. Drop it on **All Servers** to move it to the top level.
+3. Press ⌘N. Enter the hostname and user. New profiles and quick connections default to `root`. Choose an appropriate account for your server. To use the OpenSSH username, clear the user field in the profile.
+4. Choose a key or use automatic authentication. Set a jump host with ProxyJump if required. Local, remote and dynamic SOCKS5 forwarding are available. Forward your SSH agent only to hosts you fully trust.
+5. Click **Save and Connect**. Verify the host fingerprint with the administrator before accepting it. If prompted, type the server password in the terminal.
+
+For a one-off session use ⌘L. Quick Connect understands `user@host:2222`, `user@[2001:db8::1]:22`, `ssh://user@host:2222/`, `ssh -p 2222 -l user host` and config aliases. **Import from SSH Config** lists individual aliases in `~/.ssh/config`. The list skips patterns and Include directives. OpenSSH reads its own configuration when connecting.
+
+## SSH keys and passphrases
+
+Open **SSH Keys** with ⌘K. Choose or drop a private key, generate Ed25519 or use **Paste Private Key → Paste from Clipboard**. Copy one complete OpenSSH or PEM key including its BEGIN and END lines. Pick a new filename. Harbor creates the key under `~/.ssh` with mode `0600`. It can clear the unchanged clipboard after saving. Clipboard managers may retain their own copies.
+
+The key remains available to other profiles. Removing it from the list leaves the file on disk. Selecting a .pub file looks for a matching private filename next to it. When copying a public key Harbor verifies the pair with ssh-keygen and omits the comment. Only send the public key to the server.
+
+To reuse an encrypted key, choose **Remember Passphrase** when adding it, or use the shield next to a saved key. OpenSSH verifies the passphrase and stores it in macOS Keychain. Use the same key in the profile. A server password or second factor may still be required. Confirm the key again after moving or replacing the file.
+
+By default Harbor uses a temporary agent to verify the key. Adding the key to your shared ssh-agent is optional. **Forget Passphrase** removes the OpenSSH Keychain entry used by other apps too. You can also unload the key from the shared agent. Existing sessions stay open.
+
+## Terminals and files
+
+Use ⌘D or ⇧⌘D to open a local terminal beside or below the active one. The split menu also pairs existing tabs. ⇧⌘Return maximizes the selected pane and keeps the other session in its tab.
+
+Save a command with ⇧⌘J. New and edited snippets accept up to 256 UTF-8 bytes for the name and 65,536 bytes for the command. A snippet can insert text or send Return immediately. **Multi-Exec** sends keyboard input to selected sessions. New tabs are excluded while it is active. Turn it off before typing secrets.
+
+After signing in, select **SFTP**. The dual-pane view shows your Mac on the left and the server on the right. **Show Terminal** keeps the remote browser next to the shell. Use the context menu to rename, edit text, change permissions or copy a path. You can also drag files from Finder.
+
+SFTP v3 requires a second channel over the existing SSH connection. Uploads require verified private file permissions. Overwriting relies on `posix-rename@openssh.com`. If unavailable, use a different name. Downloads require a reported file size. Transfers run one file at a time, with a 30-second idle timeout and no resume support. The text editor accepts UTF-8 files up to 1 MB.
+
+## Monitoring and reconnection
+
+Both options start enabled. Harbor reads CPU, memory, root disk usage and uptime every ten seconds over the SSH connection. The server needs a shell and standard Linux or macOS utilities.
+
+If an established connection exits with SSH status 255, Harbor can retry after 3, 10 and 30 seconds. A minute of stable connectivity resets the retry counter. Reconnecting requires a known host key and noninteractive authentication. It opens a new shell without replaying commands. Use a remote session manager such as tmux to keep long-running processes alive.
+
+## Backups and local data
+
+- **Lock with Touch ID or Mac password** hides the workspace and turns off Multi-Exec. Sessions may keep running. Local preferences hold the library without additional encryption.
+- **Encrypted Backups → Create** saves profiles, folders, favorites, history, snippets and key paths in a `.harbor` file. Choose a separate password of at least 12 characters. Keep it safe. Private key files and Keychain entries are excluded. Add the keys separately on a new Mac.
+- **Restore** previews the contents before replacing the current library. Back up your current library first. Only restore trusted files. Long legacy snippets are restored in full. Editor limits apply to subsequent changes.
+- **Unencrypted JSON** merges profiles and snippets into your library. If two versions of a snippet share an ID, Harbor keeps both commands. Do not put secrets in snippets. Both formats contain the full command text. The library limit is 8 MiB before encryption and the JSON file limit is 5 MiB.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| ⌘L / ⌘N / ⇧⌘N | Quick Connect / new server / new folder |
+| ⌘T / ⌘W | Open a local shell / close a tab |
+| ⌘D / ⇧⌘D / ⇧⌘Return | Split right / split below / maximize pane |
+| ⌘K / ⇧⌘J | Keys / snippets |
+| ⌘S / ⌘F / ⌥⌘K | Sidebar / find / clear scrollback |
+| ⇧⌘[ / ⇧⌘] | Previous / next tab |
+| ⌘= / ⌘- / ⌘0 | Increase / decrease / reset font size |
+| ⌘, / ⌃⌘L | Settings / lock workspace if enabled |
+
+## Development
+
+Run `./build.sh` with Xcode and Swift 5.10 or later installed. The app builds locally using bundled dependencies. The script creates the app and both ZIP archives in `dist`. Run `./swift-local test` for the offline suite.
+
+The full SSH suite additionally needs Node.js and the ssh2 test fixture. It uses disposable keys and a local process with no listening port.
+
+```sh
+npm install --prefix .build/fixture --ignore-scripts ssh2@1.17.0
+zsh Tests/Integration/local-ssh.sh -c release
+```
+
+The terminal is based on [SwiftTerm 1.21.0](https://github.com/migueldeicaza/SwiftTerm/tree/v1.21.0) under the [MIT license](../Resources/SwiftTerm-LICENSE.txt). Local changes include OSC 52 clipboard restrictions, paste snapshots, process cleanup and file descriptor isolation. Harbor does not include RDP, VNC, an X server, PPK conversion or cloud sync.

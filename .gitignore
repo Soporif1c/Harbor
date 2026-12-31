@@ -1,0 +1,28 @@
+.build/
+.swiftpm/
+.DS_Store
+dist/
+# Local profiles, backups and SSH files
+.ssh/
+*.harbor
+Harbor-Profiles*.json
+local.harbor.*.plist
+*.pem
+*.ppk
+*.key
+*.pub
+id_ed25519
+id_rsa
+id_ecdsa
+known_hosts*
+.env
+.env.*
+
+# Local development notes and review files
+/AGENTS.md
+/CODEX_NOTES.md
+/Audit/
+*.log
+*.p12
+*.pfx
+*.mobileprovision

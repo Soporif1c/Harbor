@@ -1,0 +1,51 @@
+<p align="center"><img src="Docs/Media/icon.png" width="92" alt="Harbor"></p>
+<h1 align="center">Harbor</h1>
+<p align="center"><strong>SSH, SFTP and a local terminal for macOS</strong><br>
+Keep a shell open, watch server metrics and edit remote files in the same window.</p>
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
+<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.1.0"><b>Download 0.1.0</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a></p>
+
+![Harbor showing an SSH terminal, live server metrics and the SFTP browser](Docs/Media/workspace.png)
+
+## From a saved host to a live session
+
+Press **⌘L** to connect by address or SSH alias. Once connected, open **SFTP** to browse the server over the same SSH connection. Keep the terminal visible alongside remote files, or switch to two file panes to transfer files between your Mac and the server.
+
+<p align="center"><img src="Docs/Media/session.gif" width="650" alt="Typing a command to follow API logs, then opening the SFTP side panel"></p>
+
+## Your server library
+
+Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments. Pin frequent connections and search across collapsed folders. Import aliases from `~/.ssh/config` or create a profile with **⌘N**.
+
+![Quick Connect, favorite servers and nested folders in Harbor](Docs/Media/overview.png)
+
+*Screenshots and animation use fictional servers, files and metrics.*
+
+| Task | In Harbor |
+| --- | --- |
+| Connect with a key | Choose a file, paste a private key or generate Ed25519. Reuse it across profiles and optionally save its passphrase in macOS Keychain. |
+| Work on two hosts | Split tabs side by side or vertically. Use Multi-Exec to type into selected sessions together. |
+| Check a server | View CPU, memory, disk usage and uptime. After a dropped connection, Harbor can reconnect without replaying commands. |
+| Reach an internal service | Set a jump host, local or remote port forwarding, or a SOCKS5 proxy. |
+| Protect a workspace | Lock the interface with Touch ID or your Mac password. Create a password-encrypted library backup. |
+
+## Install
+
+**Apple Silicon · macOS 14 or later · English and Russian**
+
+1. Download **Harbor-macOS.zip** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.1.0). Compare its SHA-256 digest with `SHA256SUMS.txt`.
+2. Unzip it and move **Harbor.app** to Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block its first launch.
+3. Open **Settings → Language** with **⌘,**. Harbor follows macOS by default, using Russian for a Russian primary language and English otherwise. You can override it at any time.
+
+Before accepting a new host, verify its fingerprint with the server administrator. Profiles store key paths. Private key files and Keychain entries stay on your Mac. JSON exports are unencrypted and include full snippet text. [Read about backups and keys](Docs/Guide.md#backups-and-local-data).
+
+## Build from source
+
+With Xcode and Swift 5.10 or later installed, run the following in the project directory.
+
+```sh
+./build.sh
+open dist/Harbor.app
+```
+
+The build uses the bundled [SwiftTerm](Resources/SwiftTerm-LICENSE.txt) sources and macOS OpenSSH. Run `./swift-local test` for local tests or follow the [SSH integration test instructions](Docs/Guide.md#development).
