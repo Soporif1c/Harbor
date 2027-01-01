@@ -150,6 +150,7 @@ struct MacFilePane: View {
 }
 
 struct TransferView: View {
+    @EnvironmentObject var ws: Workspace
     @ObservedObject var tab: Session
     @ObservedObject var store: FileStore
     var body: some View {
@@ -165,7 +166,8 @@ struct TransferView: View {
             }.frame(minWidth: 290, maxWidth: .infinity)
             VStack(spacing: 0) {
                 HStack {
-                    Label(tab.title, systemImage: "server.rack").fontWeight(.semibold).lineLimit(1)
+                    ProfileMark(icon: ws.library.icon(for: tab.destination), fallback: "server.rack")
+                    Text(tab.title).fontWeight(.semibold).lineLimit(1)
                     Spacer()
                     Text(L("Double-click to download", "Двойной щелчок для скачивания")).lineLimit(1).font(.caption).foregroundStyle(.secondary)
                 }.padding(.horizontal, 14).frame(height: 40)

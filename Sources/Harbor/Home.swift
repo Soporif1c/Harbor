@@ -114,6 +114,7 @@ struct HostRow: View {
             Button(L("Add or Edit…", "Добавить или изменить…")) { ws.panel = .snippets }
         }
         Divider()
+        Button(IconChooser.title, systemImage: "paintpalette") { ws.panel = .hostIcon(h.id) }
         if ws.features.enabled(.tags) {
             Menu(L("Server Color", "Цвет сервера")) {
                 ForEach(ServerColor.allCases, id: \.self) { tag in
@@ -138,8 +139,15 @@ struct HostRow: View {
         HStack(spacing:5) {
             HStack(spacing:10) {
                 if let color = ws.features.color(h.id) { Circle().fill(color).frame(width: 8, height: 8) }
-                if compact { Image(systemName:h.favorite ? "star.fill" : "server.rack").foregroundStyle(h.favorite ? Color.orange : .secondary) }
-                else { BadgeIcon(icon:"server.rack") }
+                ProfileMark(icon: h.icon, fallback: compact && h.favorite ? "star.fill" : "server.rack",
+                            tint: compact ? (h.favorite ? .orange : .secondary) : .accent,
+                            size: compact ? 17 : 38, badge: !compact)
+                    .overlay(alignment: .bottomTrailing) {
+                        if h.favorite && h.icon != nil {
+                            Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.orange)
+                                .shadow(radius: 1).offset(x: 3, y: 2)
+                        }
+                    }
                 VStack(alignment:.leading,spacing:3) {
                     Text(h.title).fontWeight(.medium)
                     Text(h.endpoint).font(.system(size:11,design:.monospaced)).foregroundStyle(.secondary)

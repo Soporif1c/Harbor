@@ -56,10 +56,11 @@ enum Backup {
     // Enforce the same invariants before writing a backup and after opening it.
     private static func validate(_ result: Library) throws {
         try Snippet.validateArchive(result.snippets ?? [])
+        try ProfileIcon.validate(result.hosts, folders: result.folders ?? [], icons: result.folderIcons)
         guard Set(result.hosts.map(\.id)).count == result.hosts.count,
               Set(result.keys).count == result.keys.count else { throw Problem(L("The library contains a duplicate server ID or key path.", "В библиотеке повторяется сервер или путь к ключу.")) }
         for path in (result.folders ?? []) + Array(result.collapsed ?? []) + result.hosts.map(\.group) {
-            guard path.utf8.count <= 4096, try Library.normalized(path) == path else { throw Problem(L("Check the server folder paths.", "Проверьте пути к папкам серверов.")) }
+            guard try Library.normalized(path) == path else { throw Problem(L("Check the server folder paths.", "Проверьте пути к папкам серверов.")) }
         }
         for keyPath in result.keys {
             guard Keys.validKeyPathSyntax(keyPath) else { throw Problem(L("Invalid SSH key path.", "Некорректный путь к ключу SSH.")) }
@@ -111,7 +112,7 @@ struct BackupSheet: View {
                     }
                 }
             } else {
-                Text(L("Includes profiles, folders, favorites, snippets and key paths. Private key files and Keychain passwords stay on this Mac.", "В копию входят профили, папки, избранное, сниппеты и пути к ключам. Приватные ключи и пароли из Связки ключей остаются на Mac.")).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(L("Includes profiles, folders, icons, favorites, snippets and key paths. Private key files and Keychain passwords stay on this Mac.", "В копию входят профили, папки, иконки, избранное, сниппеты и пути к ключам. Приватные ключи и пароли из Связки ключей остаются на Mac.")).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SecureField(restore ? L("Backup password", "Пароль копии") : L("Password (at least 12 characters)", "Пароль от 12 символов"), text: $password)
                 if !restore {
                     SecureField(L("Confirm password", "Повторите пароль"), text: $confirmation)

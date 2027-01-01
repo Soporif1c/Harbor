@@ -36,7 +36,7 @@ if [[ "$mode" == "release" ]]; then
   ditto -c -k --norsrc --noextattr --keepParent "$app" "$stage/Harbor-macOS.zip"
   # Only ship project files. Never recursively zip user-created files or follow links.
   sources=(LICENSE Package.swift build.sh swift-local .gitignore README.md README.ru.md Docs/Guide.md Docs/Guide.ru.md
-    Docs/Media/{support.svg,icon.png,overview.png,workspace.png,session.gif,overview-ru.png,workspace-ru.png,session-ru.gif}
+    Docs/Media/{support.svg,icon.png,icons.png,icons-ru.png,overview.png,workspace.png,session.gif,overview-ru.png,workspace-ru.png,session-ru.gif}
     Sources/Harbor/*.swift Resources/{Info.plist,Harbor.icns,Icon.swift,SwiftTerm-LICENSE.txt,UpdatePublicKey.txt}
     .github/FUNDING.yml .github/workflows/release.yml Packaging/{Artwork.swift,dmg.py,dmg.sh,requirements.txt,Sign.swift,release.md}
     Tests/HarborTests/*.swift Tests/Integration/{local-ssh.sh,fixture.cjs}

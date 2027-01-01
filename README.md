@@ -3,7 +3,7 @@
 <p align="center"><strong>SSH, SFTP and a local terminal for macOS</strong><br>
 Follow your shell’s working directory in SFTP, edit configuration files and check server health without leaving the terminal.</p>
 <p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
-<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.2.0"><b>Download 0.2.0</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp; <a href="#support-harbor">♥ Support</a></p>
+<p align="center"><a href="https://github.com/Soporif1c/Harbor/releases/tag/v0.2.1"><b>Download 0.2.1</b></a> &nbsp; · &nbsp; <a href="Docs/Guide.md">User guide</a> &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a> &nbsp; · &nbsp; <a href="#support-harbor">♥ Support</a></p>
 
 ![SSH session with container status, API logs, CPU and RAM usage, and nginx.conf selected in /opt/atlas](Docs/Media/workspace.png)
 
@@ -30,9 +30,13 @@ Use folders like `Atlas/Production` and `Atlas/Staging` to separate environments
 | Reach an internal service | Set a jump host, local or remote port forwarding, or a SOCKS5 proxy. |
 | Protect a workspace | Lock the interface with Touch ID or your Mac password. Create a password-encrypted library backup. |
 
-## New in 0.2.0
+## New in 0.2.1
 
-Harbor now downloads signed updates directly from GitHub without requiring an account or a command-line tool. This release fixes network traffic readings, cancellation of server-to-server transfers and editor behavior when your Mac locks.
+Right-click a server or folder and choose **Change Icon…**. Pick a colored symbol, an emoji or your own image. Harbor keeps a thumbnail with the profile, so you can move or delete the original.
+
+<p align="center"><img src="Docs/Media/icons.png" width="714" alt="Server icon picker with a blue shipping box selected next to an example server tree"></p>
+
+**Install and Restart** reopens Harbor after a successful update. When upgrading from 0.2.0, use **Quit and Install** and reopen Harbor once. The new button is available for subsequent updates.
 
 ## Make the workspace yours
 
@@ -47,7 +51,7 @@ Harbor now downloads signed updates directly from GitHub without requiring an ac
 
 **Apple Silicon · macOS 14 or later · English and Russian**
 
-1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.2.0). Compare its SHA-256 digest with `SHA256SUMS.txt`.
+1. Download **Harbor.dmg** from [Releases](https://github.com/Soporif1c/Harbor/releases/tag/v0.2.1). Compare its SHA-256 digest with `SHA256SUMS.txt`.
 2. Open the disk image and drag **Harbor.app** to Applications. This build is ad hoc signed and has not been notarized by Apple. macOS may block its first launch.
 3. Open **Settings → Language** with **⌘,**. Harbor follows macOS by default, using Russian for a Russian primary language and English otherwise. You can override it at any time.
 

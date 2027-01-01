@@ -12,7 +12,7 @@ struct HostEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
-                BadgeIcon(icon: "server.rack")
+                EditIconButton(icon: $h.icon, fallback: "server.rack")
                 Text(ws.library.hosts.contains(where: { $0.id == h.id }) ? L("Edit Server", "Изменить сервер") : L("New Server", "Новый сервер")).font(.title2.bold())
                 Spacer()
                 Toggle(L("Favorites", "Избранное"), isOn: $h.favorite).toggleStyle(.checkbox)

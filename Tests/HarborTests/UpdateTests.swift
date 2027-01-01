@@ -17,6 +17,43 @@ final class UpdateTests: XCTestCase {
         XCTAssertFalse(request.didDismiss())
     }
 
+    func testRestartOnlyAfterConfirmedSuccessfulInstall() throws {
+        var calls = [String]()
+        var quit = UpdateQuit.idle
+        func install() { calls.append("install") }
+        func restart() { calls.append("restart") }
+        try quit.finish(automatic: false, install: install, restart: restart)
+        XCTAssertTrue(calls.isEmpty)
+        try quit.finish(automatic: true, install: install, restart: restart)
+        XCTAssertEqual(calls, ["install"])
+        calls.removeAll()
+        quit.request()
+        XCTAssertTrue(quit.didDismiss())
+        quit = .idle // applicationShouldTerminate was cancelled
+        try quit.finish(automatic: true, install: install, restart: restart)
+        XCTAssertEqual(calls, ["install"])
+        calls.removeAll()
+        quit.request()
+        XCTAssertTrue(quit.didDismiss())
+        XCTAssertThrowsError(try quit.finish(automatic: true, install: { throw UpdateError.invalid }, restart: restart))
+        XCTAssertEqual(quit, .idle)
+        XCTAssertTrue(calls.isEmpty)
+        for automatic in [false, true] {
+            quit.request()
+            XCTAssertTrue(quit.didDismiss())
+            try quit.finish(automatic: automatic, install: install, restart: restart)
+            try quit.finish(automatic: false, install: install, restart: restart)
+            XCTAssertEqual(calls, ["install", "restart"])
+            calls.removeAll()
+        }
+    }
+
+    func testRestartRejectsMissingBundleOrProcess() {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertThrowsError(try UpdateRelaunch.schedule(missing, after: getpid()))
+        XCTAssertThrowsError(try UpdateRelaunch.schedule(missing, after: 0))
+    }
+
     func testVersionAndReleasePolicy() throws {
         for bad in ["v0.1.1", "1.1", "1.0.0-beta", "01.0.0", "1.-1.2", "1..0", "1.0.0\n", "1.0.0/"] {
             XCTAssertNil(ReleaseVersion(bad))
@@ -75,7 +112,7 @@ final class UpdateTests: XCTestCase {
     // With HARBOR_TEST_DIST set, exercise an actual signed bundle in a disposable
     // folder. The optional GitHub check uses the published detached signature.
     func testPackagedUpgrade() async throws {
-        let old = ReleaseVersion("0.1.4")!
+        let old = ReleaseVersion("0.2.0")!
         guard let path = ProcessInfo.processInfo.environment["HARBOR_TEST_DIST"] else {
             throw XCTSkip("Set HARBOR_TEST_DIST to a built dist directory")
         }

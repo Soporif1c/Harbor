@@ -81,6 +81,7 @@ struct Host: Codable, Identifiable, Equatable {
     var id = UUID()
     var name = "", address = "", login = "", port = "", key = "", group = ""
     var favorite = false
+    var icon: ProfileIcon?
     var localPort = "", target = "localhost", remotePort = ""
     var tunnelKind: TunnelKind = .local
     var jump = ""
@@ -89,7 +90,7 @@ struct Host: Codable, Identifiable, Equatable {
     var monitoring = true
 
     enum CodingKeys: String, CodingKey {
-        case id, name, address, login, port, key, group, favorite
+        case id, name, address, login, port, key, group, favorite, icon
         case localPort, target, remotePort, tunnelKind, jump, forwardAgent, reconnect, monitoring
     }
     init(
@@ -132,6 +133,7 @@ struct Host: Codable, Identifiable, Equatable {
         port = try c.decodeIfPresent(String.self, forKey: .port) ?? ""
         key = try c.decodeIfPresent(String.self, forKey: .key) ?? ""
         group = try c.decodeIfPresent(String.self, forKey: .group) ?? ""
+        icon = try c.decodeIfPresent(ProfileIcon.self, forKey: .icon)
         favorite = try c.decodeIfPresent(Bool.self, forKey: .favorite) ?? false
         localPort = try c.decodeIfPresent(String.self, forKey: .localPort) ?? ""
         target = try c.decodeIfPresent(String.self, forKey: .target) ?? "localhost"
@@ -589,7 +591,24 @@ struct Library: Codable {
     var folders: [String]? = []
     var collapsed: Set<String>? = []
     var snippets: [Snippet]? = nil
+    var folderIcons: [String: ProfileIcon]?
 
+    func icon(for destination: Host?) -> ProfileIcon? {
+        guard let id = destination?.id else { return nil }
+        return hosts.first { $0.id == id }?.icon
+    }
+
+    mutating func setIcon(_ icon: ProfileIcon?, forHost id: UUID) {
+        guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
+        hosts[index].icon = icon
+    }
+
+    mutating func retainIconFolders() {
+        guard let icons = folderIcons, !icons.isEmpty else { return }
+        let existing = Set(folders ?? [])
+        let missing = icons.keys.filter { !existing.contains($0) }
+        if !missing.isEmpty { folders = (folders ?? []) + missing }
+    }
     mutating func collectKeys() {
         var seen = Set<String>()
         keys = (keys + hosts.map(\.key)).filter { !$0.isEmpty && seen.insert($0).inserted }
@@ -600,11 +619,13 @@ struct ExportBundle: Codable {
     var hosts = [Host]()
     var folders = [String]()
     var snippets = [Snippet]()
+    var folderIcons: [String: ProfileIcon]?
     static let limit = 5 * 1024 * 1024
     static var tooLarge: String { L("JSON exceeds 5 MB. Use an encrypted backup.", "JSON превышает 5 МБ. Используйте зашифрованную резервную копию.") }
 
     func encoded() throws -> Data {
         try Snippet.validateArchive(snippets)
+        try ProfileIcon.validate(hosts, folders: folders, icons: folderIcons)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(self)
@@ -616,14 +637,18 @@ struct ExportBundle: Codable {
         let data = try Keys.readRegularFile(url.path, maxBytes: limit, missingMessage: L("Could not read the profiles file.", "Не удалось прочитать файл профилей."), tooLargeMessage: tooLarge)
         let bundle = try JSONDecoder().decode(Self.self, from: data)
         try Snippet.validateArchive(bundle.snippets)
+        try ProfileIcon.validate(bundle.hosts, folders: bundle.folders, icons: bundle.folderIcons)
         return bundle
     }
 }
 enum Page: Hashable { case home, keys, tab(UUID) }
 enum Panel: Identifiable {
+    case hostIcon(UUID), folderIcon(String)
     case folder(String, String), host(Host), generate, config, settings, support, snippets, command(RemoteAction)
     var id: String {
         switch self {
+        case .hostIcon(let id): return "hostIcon:\(id)"
+        case .folderIcon(let path): return "folderIcon:\(path)"
         case .folder(let old, let parent): return "folder:\(old):\(parent)"
         case .host(let h): return "host:\(h.id.uuidString)"
         case .generate: return "generate"
@@ -719,6 +744,7 @@ enum Panel: Identifiable {
         let migrate = !defaults.bool(forKey: policy)
         let oldKeys = value.keys
         value.collectKeys()
+        value.retainIconFolders()
         if migrate {
             for index in value.hosts.indices {
                 value.hosts[index].monitoring = true
@@ -772,6 +798,7 @@ enum Panel: Identifiable {
     func replaceLibrary(_ next: Library) {
         var updated = next
         updated.collectKeys()
+        updated.retainIconFolders()
         library = updated
         let valid = Set(updated.hosts.map(\.id))
         features.prune(keeping: valid)
@@ -866,7 +893,7 @@ enum Panel: Identifiable {
         panel.prompt = L("Export", "Экспортировать")
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let bundle = ExportBundle(hosts: library.hosts, folders: library.paths, snippets: snippets)
+            let bundle = ExportBundle(hosts: library.hosts, folders: library.paths, snippets: snippets, folderIcons: library.folderIcons)
             try bundle.encoded().write(to: url, options: .atomic)
         } catch { self.error = error.localizedDescription }
     }
@@ -906,6 +933,15 @@ enum Panel: Identifiable {
                 save(valid)
                 added += 1
             }
+        }
+        if let icons = bundle.folderIcons {
+            let paths = Set(library.paths)
+            var mergedIcons = library.folderIcons ?? [:]
+            for (path, icon) in icons where paths.contains(path) && mergedIcons[path] == nil {
+                mergedIcons[path] = icon
+            }
+            library.folderIcons = mergedIcons
+            library.retainIconFolders()
         }
         struct Content: Hashable {
             let title: String

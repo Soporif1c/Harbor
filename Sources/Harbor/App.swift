@@ -124,6 +124,14 @@ struct Root: View {
             .ignoresSafeArea(.container, edges: .top).frame(minWidth: 940, minHeight: 636)
             .sheet(item: $ws.panel, onDismiss: { Updates.shared.panelDidDismiss() }) { panel in
                 switch panel {
+                case .hostIcon(let id):
+                    IconChooser(initial: ws.library.hosts.first(where: { $0.id == id })?.icon, fallback: "server.rack") {
+                        ws.library.setIcon($0, forHost: id)
+                    }
+                case .folderIcon(let path):
+                    IconChooser(initial: ws.library.folderIcons?[path], fallback: "folder.fill") {
+                        ws.library.setFolderIcon($0, at: path)
+                    }
                 case .folder(let old, let parent): FolderEditor(old: old, parent: parent)
                 case .host(let h): HostEditor(h: h)
                 case .generate: KeyTool()
@@ -186,8 +194,9 @@ struct TabLabel: View {
         HStack(spacing: 7) {
             Button { ws.select(tab) } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: tab.live ? (tab.destination == nil ? "terminal" : "server.rack") : "stop.circle")
-                        .foregroundStyle(tab.live ? (ws.features.color(tab.destination?.id) ?? Color.accent) : .secondary)
+                    ProfileMark(icon: tab.live ? ws.library.icon(for: tab.destination) : nil,
+                                fallback: tab.live ? (tab.destination == nil ? "terminal" : "server.rack") : "stop.circle",
+                                tint: tab.live ? (ws.features.color(tab.destination?.id) ?? .accent) : .secondary, size: 15)
                     Text(tab.title).lineLimit(1).frame(maxWidth: 145)
                     if ws.broadcast && tab.live && tab.broadcastIncluded {
                         Circle().fill(Color.orange).frame(width: 6, height: 6)

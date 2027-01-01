@@ -459,7 +459,7 @@ struct ShellView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: tab.destination == nil ? "terminal" : "server.rack").foregroundStyle(Color.accent)
+                ProfileMark(icon: ws.library.icon(for: tab.destination), fallback: tab.destination == nil ? "terminal" : "server.rack", size: 16)
                 Text(tab.destination?.endpoint ?? "zsh")
                     .font(.system(.callout, design: .monospaced))
                     .lineLimit(1)

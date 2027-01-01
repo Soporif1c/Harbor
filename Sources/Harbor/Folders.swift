@@ -17,7 +17,13 @@ extension Library {
         let all = (folders ?? []) + hosts.map(\.group)
         return Set(all.flatMap(\.ancestors)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
+    static let pathLimit = 4096
+    static var pathTooLong: Problem {
+        Problem(L("A folder path exceeds 4,096 UTF-8 bytes. Shorten it before saving.",
+                  "Путь к папке превышает 4096 байт в UTF-8. Сократите его перед сохранением."))
+    }
     static func normalized(_ raw:String) throws -> String {
+        guard raw.utf8.count <= pathLimit else { throw pathTooLong }
         if raw.clean.isEmpty { return "" }
         let parts = raw.split(separator:"/",omittingEmptySubsequences:false).map { String($0).clean }
         guard !parts.contains(where:{ $0.isEmpty || $0 == "." || $0 == ".." || $0.rangeOfCharacter(from:.controlCharacters) != nil }) else {
@@ -37,9 +43,36 @@ extension Library {
             guard !old.isEmpty, path.inside(old) else { return path }
             return next + path.dropFirst(old.count)
         }
-        folders = Array(Set(all.map(moved) + next.ancestors))
+        let movedPaths = all.map(moved)
+        guard movedPaths.allSatisfy({ $0.utf8.count <= Self.pathLimit }) else { throw Self.pathTooLong }
+        if let icons = folderIcons {
+            folderIcons = Dictionary(uniqueKeysWithValues: all.compactMap { path in
+                icons[path].map { (moved(path), $0) }
+            })
+        }
+        folders = Array(Set(movedPaths + next.ancestors))
         collapsed = Set((collapsed ?? []).map(moved)).subtracting(next.ancestors)
         for i in hosts.indices { hosts[i].group = moved(hosts[i].group) }
+    }
+    mutating func setFolderIcon(_ icon: ProfileIcon?, at path: String) {
+        guard paths.contains(path) else { return }
+        // Old libraries can derive a folder solely from a host's group.
+        if icon != nil {
+            if folders?.contains(path) != true { folders = (folders ?? []) + [path] }
+            if folderIcons == nil { folderIcons = [:] }
+        }
+        folderIcons?[path] = icon
+    }
+    mutating func editFolder(_ old: String, to path: String, icon: ProfileIcon?) throws {
+        let next = try Self.normalized(path)
+        try changeFolder(old, to: next)
+        setFolderIcon(icon, at: next)
+    }
+    mutating func deleteEmptyFolder(_ path: String) {
+        guard !path.isEmpty, hasNoHosts(in: path) else { return }
+        folders?.removeAll { $0.inside(path) }
+        collapsed = collapsed?.filter { !$0.inside(path) }
+        folderIcons = folderIcons?.filter { !$0.key.inside(path) }
     }
     func isEmpty(_ path:String) -> Bool {
         !hosts.contains { $0.group.inside(path) } && !paths.contains { $0 != path && $0.inside(path) }
@@ -117,11 +150,12 @@ struct FolderEditor: View {
     var old:String
     @State var parent:String
     @State private var name = ""
+    @State private var icon: ProfileIcon?
     @State private var issue = ""
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
-                BadgeIcon(icon:"folder.fill")
+                EditIconButton(icon: $icon, fallback: "folder.fill")
                 Text(old.isEmpty ? L("New Folder", "Новая папка") : L("Edit Folder", "Изменить папку")).font(.title2.bold())
             }
             TextField(L("Folder name", "Название папки"),text:$name).textFieldStyle(.roundedBorder)
@@ -136,13 +170,13 @@ struct FolderEditor: View {
                 Spacer()
                 Button(old.isEmpty ? L("Create", "Создать") : L("Save", "Сохранить")) {
                     do {
-                        try ws.library.changeFolder(old,to:parent.adding(name))
+                        try ws.library.editFolder(old, to: parent.adding(name), icon: icon)
                         ws.query = ""
                         dismiss()
                     } catch { issue = error.localizedDescription }
                 }.buttonStyle(Primary()).keyboardShortcut(.defaultAction).disabled(name.clean.isEmpty)
             }
-        }.padding(24).frame(width:410).onAppear { name = old.fileName }
+        }.padding(24).frame(width:410).onAppear { name = old.fileName; icon = ws.library.folderIcons?[old] }
     }
 }
 struct ServerTree: View {
@@ -171,7 +205,8 @@ struct ServerTree: View {
                         Group {
                             switch row {
                             case .folder(let path): FolderRow(path:path)
-                            case .host(let host): HostRow(h:host,compact:true)
+                            case .host(let host):
+                                HostRow(h:host,compact:true).padding(.leading, host.group.isEmpty ? 0 : 16)
                             }
                         }.padding(.leading,CGFloat(min(row.depth,6))*12)
                     }
@@ -191,6 +226,7 @@ struct FolderRow: View {
         Button(L("New Server Here…", "Новый сервер здесь…")) { var h = Host(); h.group = path; ws.panel = .host(h) }
         Button(L("New Subfolder…", "Новая подпапка…")) { ws.panel = .folder("",path) }
         Divider()
+        Button(IconChooser.title, systemImage: "paintpalette") { ws.panel = .folderIcon(path) }
         Button(L("Edit Folder…", "Изменить папку…")) { ws.panel = .folder(path,path.parentFolder) }
         Menu(L("Move to", "Переместить в")) {
             ForEach([""] + ws.library.paths.filter { !$0.inside(path) },id:\.self) { parent in
@@ -209,7 +245,7 @@ struct FolderRow: View {
             } label: {
                 HStack(spacing:7) {
                     Image(systemName:expanded ? "chevron.down" : "chevron.right").font(.system(size:10,weight:.bold)).foregroundStyle(.secondary).frame(width:11)
-                    Image(systemName:expanded ? "folder.fill" : "folder").foregroundStyle(Color.accent)
+                    ProfileMark(icon: ws.library.folderIcons?[path], fallback: expanded ? "folder.fill" : "folder")
                     Text(path.fileName).fontWeight(.medium).lineLimit(1)
                     Spacer(minLength:0)
                 }.contentShape(Rectangle())
@@ -222,10 +258,7 @@ struct FolderRow: View {
             .alert(L("Delete folder “\(path.fileName)”?", "Удалить папку «\(path.fileName)»?"),isPresented:$confirm) {
                 Button(L("Cancel", "Отмена"),role:.cancel) {}
                 Button(L("Delete", "Удалить"),role:.destructive) {
-                    if ws.library.hasNoHosts(in:path) {
-                        ws.library.folders?.removeAll { $0.inside(path) }
-                        ws.library.collapsed = ws.library.collapsed?.filter { !$0.inside(path) }
-                    }
+                    ws.library.deleteEmptyFolder(path)
                 }
             }
     }

@@ -206,6 +206,47 @@ enum UpdateQuit {
         self = .terminating
         return true
     }
+
+    // Only the explicit button requests a restart. Consume that intent before
+    // installation so neither a cancelled quit nor a failed swap can reopen Harbor.
+    mutating func finish(automatic: Bool, install: () throws -> Void, restart: () throws -> Void) throws {
+        let requested = self == .terminating
+        self = .idle
+        guard automatic || requested else { return }
+        try install()
+        if requested { try restart() }
+    }
+}
+
+enum UpdateRelaunch {
+    // Launch Services would activate the old process while it is terminating.
+    // Wait for that PID to disappear. Pass the exact bundle path as an argument,
+    // never interpolate it into shell code or resolve Harbor by application name.
+    static func schedule(_ app: URL, after pid: pid_t) throws {
+        guard pid > 1, app.isFileURL else { throw UpdateError.install }
+        let binary = app.appendingPathComponent("Contents/MacOS/Harbor")
+        var info = stat()
+        guard lstat(binary.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw UpdateError.install }
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", """
+            count=0
+            while kill -0 "$1" 2>/dev/null; do
+                [ "$count" -lt 300 ] || exit 1
+                /bin/sleep 0.1
+                count=$((count+1))
+            done
+            [ "$(/usr/bin/stat -f '%d:%i' "$2/Contents/MacOS/Harbor")" = "$3" ] || exit 1
+            /usr/bin/codesign --verify --deep --strict "$2" || exit 1
+            exec /usr/bin/open "$2"
+            """, "harbor-relaunch", String(pid), app.path, "\(info.st_dev):\(info.st_ino)"]
+        helper.environment = ["PATH": "/usr/bin:/bin"]
+        helper.currentDirectoryURL = URL(fileURLWithPath: "/")
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+    }
 }
 
 @MainActor final class Updates: ObservableObject {
@@ -275,7 +316,7 @@ enum UpdateQuit {
         }
     }
 
-    func quitAndInstall(dismiss: DismissAction) {
+    func installAndRestart(dismiss: DismissAction) {
         guard ready != nil else { return }
         quit.request()
         dismiss()
@@ -297,12 +338,24 @@ enum UpdateQuit {
         guard automatic || quit == .terminating else { return }
         let app = Bundle.main.bundleURL
         guard let ready, let current = ReleaseVersion(Self.version), VerifiedUpdate.installed(app) else { return }
-        do { try ready.replace(app, current: current) }
-        catch {
-            UserDefaults.standard.removeObject(forKey: "lastUpdateCheck")
+        var installed = false
+        do {
+            try quit.finish(automatic: automatic, install: {
+                try ready.replace(app, current: current)
+                installed = true
+            }, restart: {
+                try UpdateRelaunch.schedule(app, after: getpid())
+            })
+        } catch {
             let alert = NSAlert()
-            alert.messageText = L("Harbor was not updated", "Harbor не обновлён")
-            alert.informativeText = UpdateError.install.localizedDescription
+            if installed {
+                alert.messageText = L("Harbor was updated", "Harbor обновлён")
+                alert.informativeText = L("Please reopen Harbor from Applications.", "Откройте Harbor снова из «Программ».")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "lastUpdateCheck")
+                alert.messageText = L("Harbor was not updated", "Harbor не обновлён")
+                alert.informativeText = UpdateError.install.localizedDescription
+            }
             alert.runModal()
         }
     }
@@ -318,7 +371,7 @@ struct UpdateControls: View {
                 Spacer()
                 if updates.busy { ProgressView().controlSize(.small) }
                 if updates.ready != nil {
-                    Button(L("Quit and Install", "Выйти и установить")) { updates.quitAndInstall(dismiss: dismiss) }
+                    Button(L("Install and Restart", "Установить и перезапустить")) { updates.installAndRestart(dismiss: dismiss) }
                 } else {
                     Button(L("Check Now", "Проверить сейчас")) { updates.check() }.disabled(updates.busy)
                 }

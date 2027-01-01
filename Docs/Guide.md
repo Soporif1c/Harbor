@@ -14,6 +14,12 @@ Harbor combines a local zsh shell, OpenSSH, SFTP and a server library. The relea
 
 For a one-off session use ⌘L. Quick Connect understands `user@host:2222`, `user@[2001:db8::1]:22`, `ssh://user@host:2222/`, `ssh -p 2222 -l user host` and config aliases. **Import from SSH Config** lists individual aliases in `~/.ssh/config`. The list skips patterns and Include directives. OpenSSH reads its own configuration when connecting.
 
+## Server and folder icons
+
+Right-click a server or folder and choose **Change Icon…**. When creating or editing a profile, click the pencil on its icon. Choose a symbol and color, enter a single emoji or letter, or select a PNG, JPEG or HEIC image up to 10 MB and 24 megapixels. **Use Default** restores the original icon. Click **Done** and save the profile if its editor is open.
+
+Harbor keeps a 48 × 48 thumbnail without the original path or photo metadata. Icons follow moved folders and appear in encrypted backups and plain JSON exports. Anyone with the JSON file can see the thumbnails.
+
 ## SSH keys and passphrases
 
 Open **SSH Keys** with ⌘K. Choose or drop a private key, generate Ed25519 or use **Paste Private Key → Paste from Clipboard**. Copy one complete OpenSSH or PEM key including its BEGIN and END lines. Pick a new filename. Harbor creates the key under `~/.ssh` with mode `0600`. It can clear the unchanged clipboard after saving. Clipboard managers may retain their own copies.
@@ -102,7 +108,7 @@ As of 0.2.0, Harbor fetches stable release metadata, the signature and the archi
 
 For 0.1.0 or any 0.1.x installation without a configured GitHub CLI, quit Harbor, open the DMG and replace your existing copy. If you already configured GitHub CLI with 0.1.3 or 0.1.4, choose **Harbor → Check for Updates**, select **Quit and Install** and reopen Harbor.
 
-Harbor checks after launch or unlock and once a day while open. Use **Harbor → Check for Updates** for a manual check. The app verifies the ZIP with a pinned Ed25519 public key, then checks the bundle ID, version, minimum system and local code signature before an atomic swap. The update takes effect on the next launch. Canceling a quit keeps your sessions running. To turn off automatic checks and installation, clear **Settings → Update on quit**. You can still check manually and select **Quit and Install**. If automatic installation is unavailable, download the DMG from Releases.
+Harbor checks after launch or unlock and once a day while open. Use **Harbor → Check for Updates** for a manual check. The app verifies the ZIP with a pinned Ed25519 public key, then checks the bundle ID, version, minimum system and local code signature before an atomic swap. Choose **Install and Restart** to reopen Harbor after a successful update. If your current version shows **Quit and Install**, reopen Harbor manually. Canceling a quit keeps your sessions running. To turn off automatic checks and installation, clear **Settings → Update on quit**. Manual checks and installation remain available. A normal quit never requests a restart. If automatic installation is unavailable, download the DMG from Releases.
 
 ## Packaging
 
